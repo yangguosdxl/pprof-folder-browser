@@ -6,6 +6,7 @@ package main
 //
 // 版本历史：
 //
+//	1.1.1  下线 UnityObjects v3 专用分组及驻留指标覆盖，使用 profile 自身的栈和默认指标
 //	1.1.0  新增 PUT /api/tabs 幂等登记（registrationKey）、GET /api/version、--version
 //	1.0.0  初始版本（仓库标签 1.0）
-const appVersion = "1.1.0"
+const appVersion = "1.1.1"
