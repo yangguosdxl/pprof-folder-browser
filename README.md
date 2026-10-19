@@ -65,6 +65,7 @@ PPROF_FOLDER_BROWSER_ADDR=127.0.0.1:18080 go run .
 - `./pprof-folder-browser --version` 只输出编译产物的版本；运行中的实例通过 `GET /api/version` 报告自己的版本，启动日志也会输出版本。
 - 推荐用 `bash build-run.sh` 重建并重启，脚本会依次输出并校验：源码版本 → 编译产物版本 → 运行中实例版本，三者不一致即以非零退出码失败。
 - 编译先输出到临时文件；编译失败会打印 `go build` 错误并中止，原服务保持运行，不会替换可执行文件。
+- Git Bash 即使设置了 `MSYS_NO_PATHCONV=1`，构建也使用脚本目录内的相对输出路径，避免 Windows Go 将 `/d/...` 错写到 `D:\d\...`；临时文件缺失或无法执行时会在停止服务之前报错。
 - 管线启动时同样读取运行实例的版本写入日志；没有 `/api/version` 或缺少 `PUT /api/tabs` 的旧进程会被自动重建重启。
 
 ## 构建

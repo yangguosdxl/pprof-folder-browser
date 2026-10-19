@@ -52,14 +52,24 @@ echo "[版本] 源码当前版本: $source_version"
 
 # 先编译到临时文件：编译失败时旧服务保持运行，不会出现服务停了却没有新程序的情况。
 echo "[构建] 正在编译 $app_name $source_version..."
+echo "[构建] 输出路径: $new_binary"
 build_status=0
-build_output="$(cd "$script_dir" && go build -o "$new_binary" . 2>&1)" || build_status=$?
+# Go 在脚本目录内使用相对输出路径；用户禁用 MSYS 路径转换时，/d/... 会被 Windows Go 错写到 D:\d\...。
+build_output="$(cd "$script_dir" && go build -o "./$(basename "$new_binary")" . 2>&1)" || build_status=$?
 if [ "$build_status" -ne 0 ]; then
   echo "$build_output" >&2
   fail "编译失败（go build 退出码 $build_status），已中止；原服务未停止，可执行文件未被替换"
 fi
 
-built_version="$("$new_binary" --version 2>&1 | tr -d '\r' || true)"
+if [ ! -s "$new_binary" ]; then
+  [ -z "$build_output" ] || echo "$build_output" >&2
+  fail "编译返回成功，但预期产物不存在或为空: $new_binary；原服务未停止"
+fi
+
+# 执行失败应报告真实错误，不能把错误文本当作版本号继续比较。
+if ! built_version="$("$new_binary" --version 2>&1 | tr -d '\r')"; then
+  fail "无法读取编译产物版本: $new_binary；$built_version；原服务未停止"
+fi
 echo "[版本] 编译产物版本: $built_version"
 if [ "$built_version" != "$source_version" ]; then
   fail "编译产物版本($built_version)与源码版本($source_version)不一致，已中止"
