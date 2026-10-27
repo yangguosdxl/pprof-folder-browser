@@ -1353,6 +1353,10 @@ func looksLikeProfile(path string) bool {
 	if ext == ".pprof" {
 		return true
 	}
+	// 工具链现在统一产出 gzip，例如 summary.pprof.gz / unityobjects_root_memory.pprof.gz。
+	if strings.HasSuffix(name, ".pprof.gz") {
+		return true
+	}
 	if strings.HasSuffix(name, ".pb.gz") || strings.HasSuffix(name, ".prof") {
 		return true
 	}
