@@ -3,6 +3,11 @@ const state = {
   activeTabId: "",
   editingTabId: "",
   comparing: false,
+  compareTabId: "",
+  tabFilters: {
+    deviceModel: "",
+    jobName: "",
+  },
   views: {},
 };
 
@@ -21,12 +26,15 @@ const sidebarResizeHandleLeft = browserDocument?.querySelector("#sidebarResizeHa
 const sidebarResizeHandleRight = browserDocument?.querySelector("#sidebarResizeHandleRight");
 const tabList = browserDocument?.querySelector("#tabList");
 const addTabBtn = browserDocument?.querySelector("#addTabBtn");
+const deviceModelFilter = browserDocument?.querySelector("#deviceModelFilter");
+const jobNameFilter = browserDocument?.querySelector("#jobNameFilter");
 const dirForm = browserDocument?.querySelector("#dirForm");
 const dirInput = browserDocument?.querySelector("#dirInput");
 const chooseDirBtn = browserDocument?.querySelector("#chooseDirBtn");
 const dirList = browserDocument?.querySelector("#dirList");
 const scanBtn = browserDocument?.querySelector("#scanBtn");
 const compareTabSelect = browserDocument?.querySelector("#compareTabSelect");
+const compareTabOptions = browserDocument?.querySelector("#compareTabOptions");
 const compareBtn = browserDocument?.querySelector("#compareBtn");
 const filterInput = browserDocument?.querySelector("#filterInput");
 const profileTree = browserDocument?.querySelector("#profileTree");
@@ -37,6 +45,8 @@ const sortSizeBtn = browserDocument?.querySelector("#sortSizeBtn");
 const sessionList = browserDocument?.querySelector("#sessionList");
 const clearSessionsBtn = browserDocument?.querySelector("#clearSessionsBtn");
 const logBox = browserDocument?.querySelector("#logBox");
+const manifestWarningsPanel = browserDocument?.querySelector("#manifestWarnings");
+let activeCompareOptionIndex = -1;
 
 function createView() {
   return {
@@ -217,16 +227,19 @@ function renderTabs() {
     return;
   }
 
+  renderTabFilters();
   // 前端再次排序，确保接口数据或旧缓存顺序异常时左侧栏仍按加入时间倒序。
   const sortedTabs = [...state.tabs].sort((a, b) => {
     const timeDiff = Date.parse(b.createdAt || "") - Date.parse(a.createdAt || "");
     return Number.isNaN(timeDiff) || timeDiff === 0 ? b.id.localeCompare(a.id) : timeDiff;
   });
-  tabList.innerHTML = sortedTabs
+  const visibleTabs = filterTabs(sortedTabs, state.tabFilters.deviceModel, state.tabFilters.jobName);
+  const tabItemsHtml = visibleTabs
     .map((tab) => {
       const active = tab.id === state.activeTabId;
       const editing = tab.id === state.editingTabId;
       const canDelete = state.tabs.length > 1;
+      const displayName = tabDisplayName(tab);
       const tabClasses = ["tab-item"];
       if (active) tabClasses.push("active");
       if (editing) tabClasses.push("editing");
@@ -252,8 +265,8 @@ function renderTabs() {
                   role="tab"
                   aria-selected="${active ? "true" : "false"}"
                   data-tab-id="${escapeHtml(tab.id)}"
-                  title="${escapeHtml(tab.name)}"
-                >${escapeHtml(tab.name)}</button>
+                  title="${escapeHtml(displayName)}"
+                >${escapeHtml(displayName)}</button>
                 <div class="tab-action-buttons">
                   <button
                     class="tab-action-button tab-edit-button"
@@ -282,31 +295,147 @@ function renderTabs() {
       `;
     })
     .join("");
+  tabList.innerHTML = tabItemsHtml || `<div class="tab-filter-empty">没有匹配的页签</div>`;
 
   focusEditingTabInput();
   renderCompareControls();
+  renderManifestWarningPanel();
+}
+
+function renderTabFilters() {
+  if (!deviceModelFilter || !jobNameFilter) return;
+  state.tabFilters.deviceModel = renderTabFilterOptions(
+    deviceModelFilter,
+    "全部机型",
+    uniqueTabMetadataValues(state.tabs, "deviceModels"),
+    state.tabFilters.deviceModel,
+  );
+  state.tabFilters.jobName = renderTabFilterOptions(
+    jobNameFilter,
+    "全部任务",
+    uniqueTabMetadataValues(state.tabs, "jobNames"),
+    state.tabFilters.jobName,
+  );
+}
+
+function renderTabFilterOptions(select, defaultLabel, values, selectedValue) {
+  const effectiveValue = values.includes(selectedValue) ? selectedValue : "";
+  select.innerHTML = [
+    `<option value="">${escapeHtml(defaultLabel)}</option>`,
+    ...values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`),
+  ].join("");
+  select.value = effectiveValue;
+  return effectiveValue;
+}
+
+function uniqueTabMetadataValues(tabs, field) {
+  return [...new Set(tabs.flatMap((tab) => (Array.isArray(tab[field]) ? tab[field] : [])))].sort((left, right) =>
+    left.localeCompare(right, "zh-CN", { sensitivity: "base" }),
+  );
+}
+
+function filterTabs(tabs, deviceModel, jobName) {
+  return tabs.filter((tab) => {
+    const matchesDevice = !deviceModel || (tab.deviceModels || []).includes(deviceModel);
+    const matchesJob = !jobName || (tab.jobNames || []).includes(jobName);
+    return matchesDevice && matchesJob;
+  });
+}
+
+function tabDisplayName(tab) {
+  return `${tabHasManifestWarnings(tab) ? "*" : ""}${tab.name}`;
+}
+
+function tabHasManifestWarnings(tab) {
+  return Array.isArray(tab?.manifestWarnings) && tab.manifestWarnings.length > 0;
 }
 
 function renderCompareControls() {
-  if (!compareTabSelect || !compareBtn) return;
+  if (!compareTabSelect || !compareTabOptions || !compareBtn) return;
 
   const candidates = state.tabs.filter((tab) => tab.id !== state.activeTabId);
-  const selectedTabId = candidates.some((tab) => tab.id === compareTabSelect.value)
-    ? compareTabSelect.value
-    : candidates[0]?.id || "";
+  const selectedTab = candidates.find((tab) => tab.id === state.compareTabId) || candidates[0] || null;
+  state.compareTabId = selectedTab?.id || "";
+  compareTabSelect.value = selectedTab?.name || "";
+  compareTabSelect.placeholder = candidates.length === 0 ? "没有可对比的页签" : "搜索对比页签";
+  compareTabSelect.disabled = state.comparing || candidates.length === 0;
+  renderCompareOptions(candidates);
+  closeCompareOptions();
+  updateCompareAvailability();
+}
 
-  if (candidates.length === 0) {
-    compareTabSelect.innerHTML = `<option value="">没有可对比的页签</option>`;
+function matchingCompareTabs(tabs, activeTabId, keyword) {
+  const normalizedKeyword = String(keyword || "").trim().toLocaleLowerCase("zh-CN");
+  return tabs.filter((tab) => {
+    if (tab.id === activeTabId) return false;
+    return !normalizedKeyword || tab.name.toLocaleLowerCase("zh-CN").includes(normalizedKeyword);
+  });
+}
+
+function renderCompareOptions(candidates) {
+  if (!compareTabOptions) return;
+  activeCompareOptionIndex = candidates.length > 0 ? 0 : -1;
+  compareTabOptions.innerHTML = candidates.length
+    ? candidates
+        .map(
+          (tab, index) => `
+            <button
+              id="compare-option-${index}"
+              class="compare-option${index === activeCompareOptionIndex ? " active" : ""}"
+              type="button"
+              role="option"
+              aria-selected="${tab.id === state.compareTabId ? "true" : "false"}"
+              data-compare-tab-id="${escapeHtml(tab.id)}"
+            >${escapeHtml(tab.name)}</button>
+          `,
+        )
+        .join("")
+    : `<div class="compare-empty">没有匹配的页签</div>`;
+  syncActiveCompareOption();
+}
+
+function openCompareOptions(candidates) {
+  if (!compareTabSelect || !compareTabOptions || compareTabSelect.disabled) return;
+  renderCompareOptions(candidates);
+  compareTabOptions.hidden = false;
+  compareTabSelect.setAttribute("aria-expanded", "true");
+}
+
+function closeCompareOptions() {
+  if (!compareTabSelect || !compareTabOptions) return;
+  compareTabOptions.hidden = true;
+  compareTabSelect.setAttribute("aria-expanded", "false");
+  compareTabSelect.removeAttribute("aria-activedescendant");
+}
+
+function syncActiveCompareOption() {
+  if (!compareTabSelect || !compareTabOptions) return;
+  const options = Array.from(compareTabOptions.querySelectorAll("[role='option']"));
+  options.forEach((option, index) => option.classList.toggle("active", index === activeCompareOptionIndex));
+  const activeOption = options[activeCompareOptionIndex];
+  if (activeOption) {
+    compareTabSelect.setAttribute("aria-activedescendant", activeOption.id);
+    activeOption.scrollIntoView({ block: "nearest" });
   } else {
-    compareTabSelect.innerHTML = candidates
-      .map((tab) => `<option value="${escapeHtml(tab.id)}">${escapeHtml(tab.name)}</option>`)
-      .join("");
-    compareTabSelect.value = selectedTabId;
+    compareTabSelect.removeAttribute("aria-activedescendant");
   }
+}
 
-  const canCompare = Boolean(activeTab() && selectedTabId);
-  compareTabSelect.disabled = state.comparing || !canCompare;
-  compareBtn.disabled = state.comparing || !canCompare;
+function selectCompareTab(tabId) {
+  const tab = state.tabs.find((candidate) => candidate.id === tabId && candidate.id !== state.activeTabId);
+  if (!tab || !compareTabSelect) return;
+  state.compareTabId = tab.id;
+  compareTabSelect.value = tab.name;
+  closeCompareOptions();
+  updateCompareAvailability();
+}
+
+function updateCompareAvailability() {
+  if (!compareBtn) return;
+  const selectedTabExists = state.tabs.some(
+    (tab) => tab.id === state.compareTabId && tab.id !== state.activeTabId,
+  );
+  compareBtn.disabled = state.comparing || !activeTab() || !selectedTabExists;
 }
 
 function renderDirs() {
@@ -509,6 +638,21 @@ function renderProfileDetail() {
       </dd>
     </dl>
     <button class="open-btn detail-open-btn" type="button" data-open-id="${escapeHtml(profile.id)}">打开</button>
+  `;
+}
+
+function renderManifestWarningPanel() {
+  if (!manifestWarningsPanel) return;
+  const warnings = renderManifestWarnings(activeTab());
+  manifestWarningsPanel.innerHTML = warnings;
+  manifestWarningsPanel.hidden = warnings === "";
+}
+
+function renderManifestWarnings(tab) {
+  if (!tabHasManifestWarnings(tab)) return "";
+  return `
+    <div class="manifest-warnings-title">清单警告</div>
+    <ul>${tab.manifestWarnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>
   `;
 }
 
@@ -818,6 +962,11 @@ async function renameTab(tabId, name) {
   }
 }
 
+function mergeTabSummary(tab) {
+  if (!tab?.id) return;
+  state.tabs = state.tabs.map((existing) => (existing.id === tab.id ? tab : existing));
+}
+
 function startEditTab(tabId) {
   if (!state.tabs.some((tab) => tab.id === tabId)) return;
   state.editingTabId = tabId;
@@ -1012,7 +1161,7 @@ async function loadProfiles() {
 
 async function compareTabs() {
   const firstTab = activeTab();
-  const secondTabId = compareTabSelect?.value || "";
+  const secondTabId = state.compareTabId;
   const secondTab = state.tabs.find((tab) => tab.id === secondTabId);
   if (!firstTab || !secondTab || state.comparing) return;
 
@@ -1059,9 +1208,11 @@ async function scanProfiles() {
   scanBtn.textContent = "扫描中";
   try {
     const data = await api(pathWithTab("/api/scan", tabId), { method: "POST", body: "{}" });
+    mergeTabSummary(data.tab);
     const view = ensureTabView(tabId);
     view.profiles = data.profiles || [];
     if (tabId === state.activeTabId) {
+      renderTabs();
       renderProfiles();
     }
     log(`扫描完成：找到 ${view.profiles.length} 个 profile 文件`);
@@ -1122,10 +1273,13 @@ async function addDir(path) {
     method: "POST",
     body: JSON.stringify({ path }),
   });
+  mergeTabSummary(data.tab);
   ensureTabView(tabId).dirs = data.dirs || [];
   dirInput.value = "";
   if (tabId === state.activeTabId) {
+    renderTabs();
     renderDirs();
+    renderProfileDetail();
   }
   log(`已添加目录：${path}`);
 }
@@ -1161,10 +1315,12 @@ async function removeDir(path) {
   const data = await api(pathWithTab(`/api/dirs?path=${encodeURIComponent(path)}`, tabId), {
     method: "DELETE",
   });
+  mergeTabSummary(data.tab);
   const view = ensureTabView(tabId);
   view.dirs = data.dirs || [];
   view.profiles = view.profiles.filter((profile) => profile.dir !== path);
   if (tabId === state.activeTabId) {
+    renderTabs();
     renderDirs();
     renderProfiles();
   }
@@ -1252,7 +1408,56 @@ function boot() {
 
   scanBtn.addEventListener("click", scanProfiles);
   compareBtn.addEventListener("click", compareTabs);
+  compareTabSelect.addEventListener("focus", () => {
+    openCompareOptions(matchingCompareTabs(state.tabs, state.activeTabId, ""));
+  });
+  compareTabSelect.addEventListener("input", () => {
+    // 文本变化后必须重新选择候选项，避免沿用与当前文字不一致的页签 ID。
+    state.compareTabId = "";
+    updateCompareAvailability();
+    openCompareOptions(matchingCompareTabs(state.tabs, state.activeTabId, compareTabSelect.value));
+  });
+  compareTabSelect.addEventListener("keydown", (event) => {
+    const options = Array.from(compareTabOptions.querySelectorAll("[role='option']"));
+    if (event.key === "Escape") {
+      closeCompareOptions();
+      return;
+    }
+    if (event.key === "Enter") {
+      if (compareTabOptions.hidden || activeCompareOptionIndex < 0) return;
+      event.preventDefault();
+      selectCompareTab(options[activeCompareOptionIndex]?.dataset.compareTabId || "");
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    if (compareTabOptions.hidden) {
+      openCompareOptions(matchingCompareTabs(state.tabs, state.activeTabId, compareTabSelect.value));
+      return;
+    }
+    if (options.length === 0) return;
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    activeCompareOptionIndex = (activeCompareOptionIndex + direction + options.length) % options.length;
+    syncActiveCompareOption();
+  });
+  compareTabOptions.addEventListener("mousedown", (event) => event.preventDefault());
+  compareTabOptions.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-compare-tab-id]");
+    if (!option) return;
+    selectCompareTab(option.dataset.compareTabId);
+  });
+  browserDocument.addEventListener("click", (event) => {
+    if (!event.target.closest(".compare-combobox")) closeCompareOptions();
+  });
   chooseDirBtn.addEventListener("click", chooseDir);
+  deviceModelFilter.addEventListener("change", () => {
+    state.tabFilters.deviceModel = deviceModelFilter.value;
+    renderTabs();
+  });
+  jobNameFilter.addEventListener("change", () => {
+    state.tabFilters.jobName = jobNameFilter.value;
+    renderTabs();
+  });
   clearSessionsBtn.addEventListener("click", clearSessions);
   sortNameBtn.addEventListener("click", () => toggleSort("name"));
   sortSizeBtn.addEventListener("click", () => toggleSort("size"));
@@ -1406,6 +1611,10 @@ if (typeof module !== "undefined") {
     nextSort,
     pathWithTab,
     profileMatchesFilter,
+    matchingCompareTabs,
+    filterTabs,
+    renderManifestWarnings,
     sortProfileList,
+    tabDisplayName,
   };
 }

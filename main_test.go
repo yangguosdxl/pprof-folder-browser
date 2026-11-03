@@ -901,8 +901,38 @@ func TestStaticPageIncludesCompareControls(t *testing.T) {
 		t.Fatalf("static page status = %d, want %d", recorder.Code, http.StatusOK)
 	}
 	body := recorder.Body.String()
-	if !strings.Contains(body, `id="compareTabSelect"`) || !strings.Contains(body, `id="compareBtn"`) {
+	if !strings.Contains(body, `id="compareTabSelect"`) || !strings.Contains(body, `id="compareTabOptions"`) ||
+		!strings.Contains(body, `role="combobox"`) || !strings.Contains(body, `id="compareBtn"`) {
 		t.Fatalf("static page does not include compare controls")
+	}
+}
+
+func Test静态页面包含页签机型和任务筛选栏(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	staticHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("静态页面状态码 = %d，期望 %d", recorder.Code, http.StatusOK)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, `id="deviceModelFilter"`) || !strings.Contains(body, `id="jobNameFilter"`) {
+		t.Fatal("静态页面缺少机型或任务筛选栏")
+	}
+}
+
+func Test清单警告位于已打开区域和日志之间(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	staticHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	sessionsIndex := strings.Index(body, `class="sessions"`)
+	warningsIndex := strings.Index(body, `id="manifestWarnings"`)
+	logIndex := strings.Index(body, `id="logBox"`)
+	if sessionsIndex < 0 || warningsIndex < 0 || logIndex < 0 {
+		t.Fatalf("页面区域不完整：已打开=%d，警告=%d，日志=%d", sessionsIndex, warningsIndex, logIndex)
+	}
+	if !(sessionsIndex < warningsIndex && warningsIndex < logIndex) {
+		t.Fatalf("页面区域顺序错误：已打开=%d，警告=%d，日志=%d", sessionsIndex, warningsIndex, logIndex)
 	}
 }
 
@@ -942,5 +972,106 @@ func TestStaticPageUsesEmbeddedBrowserDependencies(t *testing.T) {
 		if recorder.Body.Len() == 0 {
 			t.Errorf("embedded asset %q is empty", asset)
 		}
+	}
+}
+
+func Test从加载目录向上两层读取清单筛选字段(t *testing.T) {
+	runDir := t.TempDir()
+	loadDir := filepath.Join(runDir, "malloc", "send_battle_record_gm")
+	if err := os.MkdirAll(loadDir, 0o755); err != nil {
+		t.Fatalf("创建加载目录失败：%v", err)
+	}
+	manifestPath := filepath.Join(runDir, "run_manifest.json")
+	manifest := `{"device_model":"Pixel 6","jobName":"DR2-Trunk-Android-Profiler","jobname":"不应读取"}`
+	if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
+		t.Fatalf("写入清单失败：%v", err)
+	}
+
+	metadata := readManifestMetadata([]string{loadDir})
+	if strings.Join(metadata.DeviceModels, ",") != "Pixel 6" {
+		t.Fatalf("机型 = %#v，期望只包含 Pixel 6", metadata.DeviceModels)
+	}
+	if strings.Join(metadata.JobNames, ",") != "DR2-Trunk-Android-Profiler" {
+		t.Fatalf("任务名 = %#v，期望只读取 jobName", metadata.JobNames)
+	}
+	if len(metadata.Warnings) != 0 {
+		t.Fatalf("完整清单不应产生警告：%#v", metadata.Warnings)
+	}
+}
+
+func Test清单任务字段严格区分大小写(t *testing.T) {
+	runDir := t.TempDir()
+	loadDir := filepath.Join(runDir, "managed", "flow")
+	if err := os.MkdirAll(loadDir, 0o755); err != nil {
+		t.Fatalf("创建加载目录失败：%v", err)
+	}
+	manifestPath := filepath.Join(runDir, "run_manifest.json")
+	if err := os.WriteFile(manifestPath, []byte(`{"device_model":"Pixel 6","jobname":"错误拼写"}`), 0o644); err != nil {
+		t.Fatalf("写入清单失败：%v", err)
+	}
+
+	metadata := readManifestMetadata([]string{loadDir})
+	if len(metadata.JobNames) != 0 {
+		t.Fatalf("不应读取 jobname：%#v", metadata.JobNames)
+	}
+	if len(metadata.Warnings) != 1 || !strings.Contains(metadata.Warnings[0], "缺少字段 jobName") {
+		t.Fatalf("警告 = %#v，期望明确提示缺少 jobName", metadata.Warnings)
+	}
+}
+
+func Test清单异常会返回包含具体路径的警告(t *testing.T) {
+	t.Run("文件不存在", func(t *testing.T) {
+		runDir := t.TempDir()
+		loadDir := filepath.Join(runDir, "mmap", "flow")
+		metadata := readManifestMetadata([]string{loadDir})
+		manifestPath := filepath.Join(runDir, "run_manifest.json")
+		if len(metadata.Warnings) != 1 || !strings.Contains(metadata.Warnings[0], manifestPath) ||
+			!strings.Contains(metadata.Warnings[0], loadDir) {
+			t.Fatalf("缺失文件警告不具体：%#v", metadata.Warnings)
+		}
+	})
+
+	t.Run("JSON 无效", func(t *testing.T) {
+		runDir := t.TempDir()
+		loadDir := filepath.Join(runDir, "mmap", "flow")
+		if err := os.WriteFile(filepath.Join(runDir, "run_manifest.json"), []byte(`{"device_model":`), 0o644); err != nil {
+			t.Fatalf("写入损坏清单失败：%v", err)
+		}
+		metadata := readManifestMetadata([]string{loadDir})
+		if len(metadata.Warnings) != 1 || !strings.Contains(metadata.Warnings[0], "JSON 无效") {
+			t.Fatalf("JSON 警告 = %#v", metadata.Warnings)
+		}
+	})
+
+	t.Run("字段类型和空值错误", func(t *testing.T) {
+		runDir := t.TempDir()
+		loadDir := filepath.Join(runDir, "managed", "flow")
+		manifest := `{"device_model":123,"jobName":"  "}`
+		if err := os.WriteFile(filepath.Join(runDir, "run_manifest.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatalf("写入字段异常清单失败：%v", err)
+		}
+		metadata := readManifestMetadata([]string{loadDir})
+		warnings := strings.Join(metadata.Warnings, "\n")
+		if !strings.Contains(warnings, "device_model 不是字符串") || !strings.Contains(warnings, "jobName 为空") {
+			t.Fatalf("字段警告 = %#v", metadata.Warnings)
+		}
+	})
+}
+
+func Test多个加载目录会去重相同清单的筛选值和警告(t *testing.T) {
+	runDir := t.TempDir()
+	firstDir := filepath.Join(runDir, "malloc", "flow-a")
+	secondDir := filepath.Join(runDir, "mmap", "flow-b")
+	manifestPath := filepath.Join(runDir, "run_manifest.json")
+	if err := os.WriteFile(manifestPath, []byte(`{"device_model":"Pixel 6"}`), 0o644); err != nil {
+		t.Fatalf("写入清单失败：%v", err)
+	}
+
+	metadata := readManifestMetadata([]string{firstDir, secondDir})
+	if len(metadata.DeviceModels) != 1 || metadata.DeviceModels[0] != "Pixel 6" {
+		t.Fatalf("机型没有去重：%#v", metadata.DeviceModels)
+	}
+	if len(metadata.Warnings) != 1 || !strings.Contains(metadata.Warnings[0], "jobName") {
+		t.Fatalf("相同清单警告没有去重：%#v", metadata.Warnings)
 	}
 }

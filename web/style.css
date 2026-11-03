@@ -98,9 +98,54 @@ button:disabled {
   gap: 10px;
 }
 
-.compare-controls select {
+.compare-combobox {
+  position: relative;
   min-width: 150px;
   max-width: 260px;
+}
+
+.compare-options {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 100%;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 10px 24px rgba(23, 32, 42, 0.14);
+}
+
+.compare-option {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  padding: 6px 10px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-option:hover,
+.compare-option.active {
+  border-color: transparent;
+  background: #edf5fb;
+}
+
+.compare-option[aria-selected="true"] {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.compare-empty {
+  padding: 9px 10px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 h1 {
@@ -137,7 +182,7 @@ p {
 .tabs-panel {
   display: grid;
   gap: 10px;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   max-height: calc(100vh - 48px);
   margin-left: calc(-1 * var(--tabs-sidebar-left-extra));
   position: sticky;
@@ -205,6 +250,37 @@ body.resizing-sidebar {
   flex: 0 0 auto;
 }
 
+.tab-filters {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 2px;
+}
+
+.tab-filter-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tab-filter-field select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text);
+  padding: 0 8px;
+}
+
+.tab-filter-field select:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid rgba(23, 105, 170, 0.18);
+}
+
 .tab-row {
   display: grid;
   min-width: 0;
@@ -218,6 +294,13 @@ body.resizing-sidebar {
   min-width: 0;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.tab-filter-empty {
+  padding: 10px 4px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
 }
 
 .tab-item {
@@ -447,6 +530,32 @@ select:focus {
   white-space: nowrap;
 }
 
+.manifest-warnings-panel {
+  min-width: 0;
+  margin-top: 18px;
+  border-left: 3px solid #c17817;
+  background: #fff8e8;
+  color: #6f3c00;
+  padding: 10px 12px;
+}
+
+.manifest-warnings-title {
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.manifest-warnings-panel ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.manifest-warnings-panel li {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
 .copy-path-button {
   width: 100%;
   min-height: 0;
@@ -663,9 +772,21 @@ tbody tr:hover {
     width: 100%;
   }
 
-  .compare-controls select {
+  .compare-controls {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .compare-controls button,
+  .toolbar-actions > button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .compare-combobox {
     flex: 1 1 auto;
     min-width: 0;
+    max-width: none;
   }
 
   .summary {

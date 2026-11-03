@@ -56,18 +56,30 @@ const (
 )
 
 type browserTab struct {
-	ID        string                   `json:"id"`
-	Name      string                   `json:"name"`
-	CreatedAt time.Time                `json:"createdAt"`
-	Dirs      []string                 `json:"-"`
-	Profiles  []profileFile            `json:"-"`
-	Sessions  map[string]*pprofSession `json:"-"`
+	ID               string                   `json:"id"`
+	Name             string                   `json:"name"`
+	CreatedAt        time.Time                `json:"createdAt"`
+	Dirs             []string                 `json:"-"`
+	Profiles         []profileFile            `json:"-"`
+	Sessions         map[string]*pprofSession `json:"-"`
+	DeviceModels     []string                 `json:"-"`
+	JobNames         []string                 `json:"-"`
+	ManifestWarnings []string                 `json:"-"`
 }
 
 type tabSummary struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	CreatedAt        time.Time `json:"createdAt"`
+	DeviceModels     []string  `json:"deviceModels"`
+	JobNames         []string  `json:"jobNames"`
+	ManifestWarnings []string  `json:"manifestWarnings"`
+}
+
+type manifestMetadata struct {
+	DeviceModels []string
+	JobNames     []string
+	Warnings     []string
 }
 
 type profileFile struct {
@@ -281,6 +293,7 @@ func appStateFromPersisted(persisted persistedAppState) *appState {
 		}
 		tab.Dirs = cleanPersistedStrings(persistedTab.Dirs)
 		tab.Profiles = cleanPersistedProfiles(persistedTab.Profiles)
+		refreshTabManifestMetadata(tab)
 		tabs = append(tabs, tab)
 
 		if number, ok := parseTabNumber(id); ok && number > maxTabNumber {
@@ -392,12 +405,15 @@ func writePersistedState(path string, state persistedAppState) error {
 
 func newBrowserTab(id string, name string) *browserTab {
 	return &browserTab{
-		ID:        id,
-		Name:      name,
-		CreatedAt: time.Now(),
-		Dirs:      []string{},
-		Profiles:  []profileFile{},
-		Sessions:  make(map[string]*pprofSession),
+		ID:               id,
+		Name:             name,
+		CreatedAt:        time.Now(),
+		Dirs:             []string{},
+		Profiles:         []profileFile{},
+		Sessions:         make(map[string]*pprofSession),
+		DeviceModels:     []string{},
+		JobNames:         []string{},
+		ManifestWarnings: []string{"尚未添加加载目录，无法定位 run_manifest.json"},
 	}
 }
 
@@ -602,15 +618,19 @@ func (s *appState) handleAddDir(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, existing := range tab.Dirs {
 		if strings.EqualFold(existing, dir) {
+			refreshTabManifestMetadata(tab)
 			dirs := cloneStrings(tab.Dirs)
+			responseTab := cloneTab(tab)
 			s.mu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"dirs": dirs})
+			writeJSON(w, http.StatusOK, map[string]any{"dirs": dirs, "tab": responseTab})
 			return
 		}
 	}
 	tab.Dirs = append(tab.Dirs, dir)
 	sort.Strings(tab.Dirs)
+	refreshTabManifestMetadata(tab)
 	dirs := cloneStrings(tab.Dirs)
+	responseTab := cloneTab(tab)
 	if err := s.saveLocked(); err != nil {
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("保存状态失败：%v", err))
@@ -618,7 +638,7 @@ func (s *appState) handleAddDir(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusCreated, map[string]any{"dirs": dirs})
+	writeJSON(w, http.StatusCreated, map[string]any{"dirs": dirs, "tab": responseTab})
 }
 
 func (s *appState) handleRemoveDir(w http.ResponseWriter, r *http.Request) {
@@ -648,7 +668,9 @@ func (s *appState) handleRemoveDir(w http.ResponseWriter, r *http.Request) {
 	}
 	tab.Dirs = next
 	tab.Profiles = filterProfilesByDirs(tab.Profiles, tab.Dirs)
+	refreshTabManifestMetadata(tab)
 	dirs := cloneStrings(tab.Dirs)
+	responseTab := cloneTab(tab)
 	if err := s.saveLocked(); err != nil {
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("保存状态失败：%v", err))
@@ -656,7 +678,7 @@ func (s *appState) handleRemoveDir(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, map[string]any{"dirs": dirs})
+	writeJSON(w, http.StatusOK, map[string]any{"dirs": dirs, "tab": responseTab})
 }
 
 func (s *appState) handleSelectDir(w http.ResponseWriter, r *http.Request) {
@@ -713,6 +735,8 @@ func (s *appState) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tab.Profiles = profiles
+	refreshTabManifestMetadata(tab)
+	responseTab := cloneTab(tab)
 	if err := s.saveLocked(); err != nil {
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("保存状态失败：%v", err))
@@ -720,7 +744,11 @@ func (s *appState) handleScan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles, "count": len(profiles)})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profiles": profiles,
+		"count":    len(profiles),
+		"tab":      responseTab,
+	})
 }
 
 func (s *appState) handleProfiles(w http.ResponseWriter, r *http.Request) {
@@ -813,6 +841,7 @@ func (s *appState) createResultTab(name string, outputDir string, profiles []pro
 	tab := newBrowserTab(fmt.Sprintf("tab-%d", tabNumber), name)
 	tab.Dirs = []string{outputDir}
 	tab.Profiles = cloneProfiles(profiles)
+	refreshTabManifestMetadata(tab)
 	s.nextTabNumber++
 	s.tabs = append(s.tabs, tab)
 	if err := s.saveLocked(); err != nil {
@@ -1313,8 +1342,110 @@ func filterProfilesByDirs(profiles []profileFile, dirs []string) []profileFile {
 	return filtered
 }
 
+func refreshTabManifestMetadata(tab *browserTab) {
+	metadata := readManifestMetadata(tab.Dirs)
+	tab.DeviceModels = metadata.DeviceModels
+	tab.JobNames = metadata.JobNames
+	tab.ManifestWarnings = metadata.Warnings
+	for _, warning := range metadata.Warnings {
+		log.Printf("页签 %s 的清单警告：%s", tab.Name, warning)
+	}
+}
+
+func readManifestMetadata(dirs []string) manifestMetadata {
+	metadata := manifestMetadata{
+		DeviceModels: []string{},
+		JobNames:     []string{},
+		Warnings:     []string{},
+	}
+	if len(dirs) == 0 {
+		metadata.Warnings = append(metadata.Warnings, "尚未添加加载目录，无法定位 run_manifest.json")
+		return metadata
+	}
+
+	seenManifests := make(map[string]struct{}, len(dirs))
+	for _, dir := range dirs {
+		manifestPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Clean(dir))), "run_manifest.json")
+		manifestKey := strings.ToLower(manifestPath)
+		if _, exists := seenManifests[manifestKey]; exists {
+			continue
+		}
+		seenManifests[manifestKey] = struct{}{}
+
+		data, err := os.ReadFile(manifestPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				metadata.Warnings = append(metadata.Warnings,
+					fmt.Sprintf("清单文件不存在：%s（加载目录：%s）", manifestPath, dir))
+			} else {
+				metadata.Warnings = append(metadata.Warnings,
+					fmt.Sprintf("读取清单文件失败：%s（加载目录：%s）：%v", manifestPath, dir, err))
+			}
+			continue
+		}
+
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			metadata.Warnings = append(metadata.Warnings,
+				fmt.Sprintf("清单 JSON 无效：%s：%v", manifestPath, err))
+			continue
+		}
+
+		deviceModel, warning := readRequiredManifestString(fields, "device_model", manifestPath)
+		if warning != "" {
+			metadata.Warnings = append(metadata.Warnings, warning)
+		} else {
+			metadata.DeviceModels = appendUniqueString(metadata.DeviceModels, deviceModel)
+		}
+
+		jobName, warning := readRequiredManifestString(fields, "jobName", manifestPath)
+		if warning != "" {
+			metadata.Warnings = append(metadata.Warnings, warning)
+		} else {
+			metadata.JobNames = appendUniqueString(metadata.JobNames, jobName)
+		}
+	}
+
+	sort.Strings(metadata.DeviceModels)
+	sort.Strings(metadata.JobNames)
+	return metadata
+}
+
+func readRequiredManifestString(fields map[string]json.RawMessage, field string, manifestPath string) (string, string) {
+	raw, exists := fields[field]
+	if !exists {
+		return "", fmt.Sprintf("清单缺少字段 %s：%s", field, manifestPath)
+	}
+
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Sprintf("清单字段 %s 不是字符串：%s", field, manifestPath)
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Sprintf("清单字段 %s 为空：%s", field, manifestPath)
+	}
+	return value, ""
+}
+
+func appendUniqueString(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
 func cloneTab(tab *browserTab) tabSummary {
-	return tabSummary{ID: tab.ID, Name: tab.Name, CreatedAt: tab.CreatedAt}
+	return tabSummary{
+		ID:               tab.ID,
+		Name:             tab.Name,
+		CreatedAt:        tab.CreatedAt,
+		DeviceModels:     cloneStrings(tab.DeviceModels),
+		JobNames:         cloneStrings(tab.JobNames),
+		ManifestWarnings: cloneStrings(tab.ManifestWarnings),
+	}
 }
 
 func cloneTabs(tabs []*browserTab) []tabSummary {

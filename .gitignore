@@ -4,3 +4,6 @@ diff-result/
 *.exe~
 *.log
 screenshot_*.png
+
+# Playwright 验收过程文件（页面快照与截图）
+.playwright-cli/

@@ -7,9 +7,13 @@ const {
   clampSidebarWidth,
   nextSort,
   nextTabIdAfterDelete,
+  matchingCompareTabs,
+  filterTabs,
   pathWithTab,
   profileMatchesFilter,
+  renderManifestWarnings,
   sortProfileList,
+  tabDisplayName,
 } = require("../web/app.js");
 
 test("文件名排序按名称升序并使用路径兜底", () => {
@@ -118,4 +122,60 @@ test("过滤会匹配文件名和路径", () => {
 
   assert.equal(profileMatchesFilter(profile, "service-a"), true);
   assert.equal(profileMatchesFilter(profile, "mutex"), false);
+});
+
+test("对比页签支持忽略大小写的关键字包含匹配", () => {
+  const tabs = [
+    { id: "tab-1", name: "当前页签" },
+    { id: "tab-2", name: "Baseline CPU" },
+    { id: "tab-3", name: "候选 Heap" },
+  ];
+
+  assert.deepEqual(
+    matchingCompareTabs(tabs, "tab-1", "LINE").map((tab) => tab.id),
+    ["tab-2"],
+  );
+  assert.deepEqual(
+    matchingCompareTabs(tabs, "tab-1", "候选").map((tab) => tab.id),
+    ["tab-3"],
+  );
+  assert.deepEqual(
+    matchingCompareTabs(tabs, "tab-1", "").map((tab) => tab.id),
+    ["tab-2", "tab-3"],
+  );
+});
+
+test("机型和任务名筛选使用且关系", () => {
+  const tabs = [
+    { id: "tab-1", deviceModels: ["Pixel 6"], jobNames: ["每日任务"] },
+    { id: "tab-2", deviceModels: ["Pixel 6"], jobNames: ["手动任务"] },
+    { id: "tab-3", deviceModels: ["Mate 60"], jobNames: ["每日任务"] },
+    { id: "tab-4", deviceModels: [], jobNames: [], manifestWarnings: ["缺少清单"] },
+  ];
+
+  assert.deepEqual(
+    filterTabs(tabs, "Pixel 6", "每日任务").map((tab) => tab.id),
+    ["tab-1"],
+  );
+  assert.deepEqual(
+    filterTabs(tabs, "", "每日任务").map((tab) => tab.id),
+    ["tab-1", "tab-3"],
+  );
+  assert.deepEqual(
+    filterTabs(tabs, "", "").map((tab) => tab.id),
+    ["tab-1", "tab-2", "tab-3", "tab-4"],
+  );
+});
+
+test("存在清单警告时页签名前显示星号并生成右侧警告", () => {
+  const warnedTab = {
+    name: "登录性能",
+    manifestWarnings: ["清单缺少字段 jobName：D:/run/run_manifest.json"],
+  };
+
+  assert.equal(tabDisplayName(warnedTab), "*登录性能");
+  assert.equal(tabDisplayName({ name: "正常页签", manifestWarnings: [] }), "正常页签");
+  assert.match(renderManifestWarnings(warnedTab), /清单警告/);
+  assert.match(renderManifestWarnings(warnedTab), /清单缺少字段 jobName/);
+  assert.equal(renderManifestWarnings({ manifestWarnings: [] }), "");
 });

@@ -22,6 +22,20 @@
           <h2>页签</h2>
           <button id="addTabBtn" type="button">新增</button>
         </div>
+        <div class="tab-filters" aria-label="页签筛选">
+          <label class="tab-filter-field" for="deviceModelFilter">
+            <span>机型</span>
+            <select id="deviceModelFilter">
+              <option value="">全部机型</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="jobNameFilter">
+            <span>任务</span>
+            <select id="jobNameFilter">
+              <option value="">全部任务</option>
+            </select>
+          </label>
+        </div>
         <div class="tab-row">
           <div id="tabList" class="tab-list" role="tablist" aria-orientation="vertical"></div>
         </div>
@@ -44,7 +58,20 @@
           </div>
           <div class="toolbar-actions">
             <div class="compare-controls">
-              <select id="compareTabSelect" aria-label="选择要比较的页签"></select>
+              <div class="compare-combobox">
+                <input
+                  id="compareTabSelect"
+                  type="search"
+                  placeholder="搜索对比页签"
+                  autocomplete="off"
+                  role="combobox"
+                  aria-label="搜索并选择要比较的页签"
+                  aria-autocomplete="list"
+                  aria-controls="compareTabOptions"
+                  aria-expanded="false"
+                />
+                <div id="compareTabOptions" class="compare-options" role="listbox" hidden></div>
+              </div>
               <button id="compareBtn" type="button" title="对比当前页签与所选页签中的同名 pprof">对比</button>
             </div>
             <button id="scanBtn" class="primary">扫描</button>
@@ -81,6 +108,8 @@
           </div>
           <div id="sessionList" class="session-list"></div>
         </section>
+
+        <section id="manifestWarnings" class="manifest-warnings-panel" aria-label="清单警告" hidden></section>
 
         <pre id="logBox" class="log-box"></pre>
       </div>
