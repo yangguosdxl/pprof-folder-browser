@@ -693,6 +693,34 @@ func TestPprof启动参数禁用自动打开浏览器(t *testing.T) {
 	}
 }
 
+func TestLooksLikeProfile识别gzip产物(t *testing.T) {
+	for _, name := range []string{
+		"summary.pprof.gz", "managed_alloc.pprof.gz",
+		"unityobjects_root_memory.pprof.gz", "heap_analyze/summary.pprof.gz",
+	} {
+		if !looksLikeProfile(filepath.FromSlash(name)) {
+			t.Fatalf("%s 应识别为 profile", name)
+		}
+	}
+}
+
+func TestUnityObjects新版与历史Profile均使用原始栈和默认指标(t *testing.T) {
+	for _, name := range []string{
+		"unityobjects_root_memory.pprof.gz", "unityobjects_root_count.pprof.gz", "unityobjects_assetlog.pprof.gz",
+		"unityobjects_root_memory.pprof", "unityobjects_root_count.pprof", "unityobjects_assetlog.pprof",
+		"unityobjects_instance_memory.pprof", "unityobjects_instance_count.pprof", "unityobjects_resources.pprof",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), name)
+			args := pprofCommandArgs(38080, path)
+			expected := []string{"tool", "pprof", "-http=0.0.0.0:38080", "-no_browser", path}
+			if strings.Join(args, "\n") != strings.Join(expected, "\n") {
+				t.Fatalf("浏览器不得覆盖 profile 的栈或默认指标：%#v", args)
+			}
+		})
+	}
+}
+
 func TestPprof页面URL使用当前请求Host(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "http://192.168.1.10:18080/api/sessions", nil)
 	url := pprofWebURL(publicHostFromRequest(request), 38080)
