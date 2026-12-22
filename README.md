@@ -11,6 +11,7 @@
 - 以目录树展示扫描结果，保留 profile 文件所在的相对目录层级。
 - 选择 profile 文件后在详情面板查看文件大小、修改时间、目录和完整路径。
 - 支持按文件名、路径或来源目录过滤结果。
+- 左侧页签筛选支持分析任务参数：预设、档位、机型、设备、Feature、Flow、强制低内存模式、强制跑所有 flow、执行 AI 分析、任务名；预设列表从分析服务读取。右侧文件过滤同时匹配当前页签的任务参数与预设名。
 - 支持按文件名、文件大小排序；目录始终排在文件前。
 - 点击 profile 文件后自动执行 `go tool pprof -http`，并在浏览器新窗口打开 pprof Web UI。
 - 对同一个 profile 会复用已启动的 pprof 会话。
@@ -57,6 +58,12 @@ Linux/macOS:
 
 ```bash
 PPROF_FOLDER_BROWSER_ADDR=127.0.0.1:18080 go run .
+```
+
+任务预设通过分析服务的 `GET /api/admin/task-presets` 读取。分析服务地址默认是 `http://127.0.0.1:3214`，可通过环境变量覆盖：
+
+```powershell
+$env:PPROF_FOLDER_BROWSER_ANALYSIS_URL = "http://127.0.0.1:3214"
 ```
 
 ## 版本与启动脚本
@@ -128,6 +135,7 @@ node --test tests/app.test.cjs
 - 升级管线时需要同时重新构建并启动本工具；旧运行版不支持上述 PUT 接口，会明确返回 HTTP 405。
 
 - 页签、目录和扫描结果会保存到用户配置目录下的 `pprof-folder-browser/state.json`，重启后会自动恢复；也可以用 `PPROF_FOLDER_BROWSER_STATE` 指定状态文件路径。
+- 页签任务参数读取加载目录向上两级的 `run_manifest.json`；`device_model` 和 `jobName` 缺失仍会生成清单告警，其余任务参数为可选项。分析服务未启动时预设下拉为空并记录警告，不影响页签和文件浏览。
 - `pprof` 会话记录不会跨重启保留，因为对应的 `go tool pprof` 进程会在应用退出后结束。
 - 工具默认绑定 `0.0.0.0`，适合本机或可信网络使用；如果只想本机访问，请设置 `PPROF_FOLDER_BROWSER_ADDR=127.0.0.1:18080`。
 - `go tool pprof -http` 启动的 profile 页面也可能暴露性能数据，请不要在不可信网络中公开访问。

@@ -9,6 +9,8 @@ const {
   nextTabIdAfterDelete,
   matchingCompareTabs,
   filterTabs,
+  tabFilterSearchText,
+  tabMatchesPreset,
   pathWithTab,
   profileMatchesFilter,
   renderManifestWarnings,
@@ -145,26 +147,131 @@ test("对比页签支持忽略大小写的关键字包含匹配", () => {
   );
 });
 
-test("机型和任务名筛选使用且关系", () => {
+test("全部任务参数筛选使用且关系", () => {
   const tabs = [
-    { id: "tab-1", deviceModels: ["Pixel 6"], jobNames: ["每日任务"] },
+    {
+      id: "tab-1",
+      deviceModels: ["Pixel 6"],
+      deviceTiers: ["2"],
+      deviceSerials: ["SER-A"],
+      features: ["managed"],
+      flows: ["enter_game"],
+      forceAllFlows: ["false"],
+      forceLowMemoryModes: ["true"],
+      runAnalysis: ["true"],
+      jobNames: ["每日任务"],
+    },
     { id: "tab-2", deviceModels: ["Pixel 6"], jobNames: ["手动任务"] },
     { id: "tab-3", deviceModels: ["Mate 60"], jobNames: ["每日任务"] },
     { id: "tab-4", deviceModels: [], jobNames: [], manifestWarnings: ["缺少清单"] },
   ];
 
   assert.deepEqual(
-    filterTabs(tabs, "Pixel 6", "每日任务").map((tab) => tab.id),
+    filterTabs(tabs, { deviceModel: "Pixel 6", jobName: "每日任务" }, []).map((tab) => tab.id),
     ["tab-1"],
   );
   assert.deepEqual(
-    filterTabs(tabs, "", "每日任务").map((tab) => tab.id),
-    ["tab-1", "tab-3"],
+    filterTabs(
+      tabs,
+      {
+        deviceTier: "2",
+        deviceSerial: "SER-A",
+        feature: "managed",
+        flow: "enter_game",
+        forceLowMemoryMode: "true",
+        forceAllFlows: "false",
+        runAnalysis: "true",
+      },
+      [],
+    ).map((tab) => tab.id),
+    ["tab-1"],
   );
   assert.deepEqual(
-    filterTabs(tabs, "", "").map((tab) => tab.id),
+    filterTabs(tabs, {}, []).map((tab) => tab.id),
     ["tab-1", "tab-2", "tab-3", "tab-4"],
   );
+  // 字段缺失的页签在选中具体条件后自然不匹配。
+  assert.deepEqual(filterTabs(tabs, { deviceTier: "3" }, []).map((tab) => tab.id), []);
+});
+
+test("预设筛选按预设参数匹配任务页签", () => {
+  const preset = {
+    name: "OnePlus9 低内存",
+    deviceTier: 3,
+    deviceModel: "OnePlus9",
+    deviceSerial: "",
+    feature: "performance",
+    flow: "enter_game",
+    forceLowMemoryMode: true,
+    forceAllFlows: false,
+    runAnalysis: true,
+  };
+  const tabs = [
+    {
+      id: "tab-1",
+      deviceTiers: ["3"],
+      deviceModels: ["LE2117", "OnePlus9"],
+      features: ["performance"],
+      flows: ["enter_game"],
+      forceLowMemoryModes: ["true"],
+      forceAllFlows: ["false"],
+      runAnalysis: ["true"],
+    },
+    {
+      id: "tab-2",
+      deviceTiers: ["3"],
+      deviceModels: ["OnePlus9"],
+      features: ["performance"],
+      flows: ["enter_game"],
+      forceLowMemoryModes: ["false"],
+      forceAllFlows: ["false"],
+      runAnalysis: ["true"],
+    },
+  ];
+
+  assert.equal(tabMatchesPreset(tabs[0], preset), true);
+  assert.equal(tabMatchesPreset(tabs[1], preset), false);
+  assert.deepEqual(
+    filterTabs(tabs, { preset: preset.name }, [preset]).map((tab) => tab.id),
+    ["tab-1"],
+  );
+});
+
+test("右侧过滤文本包含任务参数、开关标签和匹配的预设名", () => {
+  const preset = {
+    name: "低内存任务",
+    deviceTier: 3,
+    deviceModel: "OnePlus9",
+    feature: "performance",
+    flow: "enter_game",
+    forceLowMemoryMode: true,
+    forceAllFlows: false,
+    runAnalysis: true,
+  };
+  const tab = {
+    name: "12.22 managed",
+    deviceTiers: ["3"],
+    deviceModels: ["LE2117", "OnePlus9"],
+    deviceSerials: ["SER-A"],
+    features: ["performance"],
+    flows: ["enter_game"],
+    forceLowMemoryModes: ["true"],
+    forceAllFlows: ["false"],
+    runAnalysis: ["true"],
+    jobNames: ["Profiler"],
+  };
+  const text = tabFilterSearchText(tab, [preset]);
+
+  assert.match(text, /3 档/);
+  assert.match(text, /OnePlus9/);
+  assert.match(text, /SER-A/);
+  assert.match(text, /performance/);
+  assert.match(text, /强制低内存/);
+  assert.match(text, /低内存任务/);
+
+  const profile = { name: "heap.pprof", path: "D:/profiles/heap.pprof", dir: "D:/profiles" };
+  assert.equal(profileMatchesFilter(profile, "低内存任务", text), true);
+  assert.equal(profileMatchesFilter(profile, "不存在的参数", text), false);
 });
 
 test("存在清单警告时页签名前显示星号并生成右侧警告", () => {

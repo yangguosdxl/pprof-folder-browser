@@ -254,7 +254,9 @@ body.resizing-sidebar {
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding-bottom: 2px;
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  padding: 0 2px 2px 0;
 }
 
 .tab-filter-field {
@@ -279,6 +281,25 @@ body.resizing-sidebar {
 .tab-filter-field select:focus-visible {
   border-color: var(--accent);
   outline: 2px solid rgba(23, 105, 170, 0.18);
+}
+
+.tab-filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.tab-filter-summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tab-filter-clear {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .tab-row {

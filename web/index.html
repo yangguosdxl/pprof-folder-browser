@@ -23,10 +23,58 @@
           <button id="addTabBtn" type="button">新增</button>
         </div>
         <div class="tab-filters" aria-label="页签筛选">
+          <label class="tab-filter-field" for="taskPresetFilter">
+            <span>预设</span>
+            <select id="taskPresetFilter">
+              <option value="">全部预设</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="deviceTierFilter">
+            <span>档位</span>
+            <select id="deviceTierFilter">
+              <option value="">全部档位</option>
+            </select>
+          </label>
           <label class="tab-filter-field" for="deviceModelFilter">
             <span>机型</span>
             <select id="deviceModelFilter">
               <option value="">全部机型</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="deviceSerialFilter">
+            <span>设备</span>
+            <select id="deviceSerialFilter">
+              <option value="">全部设备</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="featureFilter">
+            <span>Feature</span>
+            <select id="featureFilter">
+              <option value="">全部 Feature</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="flowFilter">
+            <span>Flow</span>
+            <select id="flowFilter">
+              <option value="">全部 Flow</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="forceLowMemoryModeFilter">
+            <span>强制低内存模式</span>
+            <select id="forceLowMemoryModeFilter">
+              <option value="">全部</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="forceAllFlowsFilter">
+            <span>强制跑所有 flow</span>
+            <select id="forceAllFlowsFilter">
+              <option value="">全部</option>
+            </select>
+          </label>
+          <label class="tab-filter-field" for="runAnalysisFilter">
+            <span>执行 AI 分析</span>
+            <select id="runAnalysisFilter">
+              <option value="">全部</option>
             </select>
           </label>
           <label class="tab-filter-field" for="jobNameFilter">
@@ -35,6 +83,10 @@
               <option value="">全部任务</option>
             </select>
           </label>
+          <div class="tab-filter-actions">
+            <span id="tabFilterSummary" class="tab-filter-summary">共 0 个页签</span>
+            <button id="clearTabFiltersBtn" class="tab-filter-clear" type="button">清除筛选</button>
+          </div>
         </div>
         <div class="tab-row">
           <div id="tabList" class="tab-list" role="tablist" aria-orientation="vertical"></div>

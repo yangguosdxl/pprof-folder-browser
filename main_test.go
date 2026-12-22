@@ -943,8 +943,15 @@ func Test静态页面包含页签机型和任务筛选栏(t *testing.T) {
 		t.Fatalf("静态页面状态码 = %d，期望 %d", recorder.Code, http.StatusOK)
 	}
 	body := recorder.Body.String()
-	if !strings.Contains(body, `id="deviceModelFilter"`) || !strings.Contains(body, `id="jobNameFilter"`) {
-		t.Fatal("静态页面缺少机型或任务筛选栏")
+	for _, id := range []string{
+		`id="taskPresetFilter"`, `id="deviceTierFilter"`, `id="deviceModelFilter"`,
+		`id="deviceSerialFilter"`, `id="featureFilter"`, `id="flowFilter"`,
+		`id="forceLowMemoryModeFilter"`, `id="forceAllFlowsFilter"`, `id="runAnalysisFilter"`,
+		`id="jobNameFilter"`, `id="clearTabFiltersBtn"`,
+	} {
+		if !strings.Contains(body, id) {
+			t.Fatalf("静态页面缺少筛选控件 %s", id)
+		}
 	}
 }
 
@@ -1084,6 +1091,146 @@ func Test清单异常会返回包含具体路径的警告(t *testing.T) {
 			t.Fatalf("字段警告 = %#v", metadata.Warnings)
 		}
 	})
+}
+
+func Test清单读取分析任务参数并按目录归入Feature和Flow(t *testing.T) {
+	runDir := t.TempDir()
+	firstDir := filepath.Join(runDir, "managed", "flow-a")
+	secondDir := filepath.Join(runDir, "malloc", "flow-b")
+	if err := os.MkdirAll(firstDir, 0o755); err != nil {
+		t.Fatalf("创建第一个加载目录失败：%v", err)
+	}
+	if err := os.MkdirAll(secondDir, 0o755); err != nil {
+		t.Fatalf("创建第二个加载目录失败：%v", err)
+	}
+	manifest := `{
+		"device_model":"LE2117",
+		"device_id":"3897367a",
+		"device_tier":3,
+		"requested_device_model":"OnePlus9",
+		"jobName":"DR2-Trunk-Android-Profiler",
+		"force_all_flows":true,
+		"force_low_memory_mode":false,
+		"run_analysis":false,
+		"selected_feature":"managed",
+		"selected_flow":"flow-a",
+		"features":[{"name":"managed","flow":"flow-a"},{"name":"malloc","flow":"flow-b"}]
+	}`
+	if err := os.WriteFile(filepath.Join(runDir, "run_manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("写入清单失败：%v", err)
+	}
+
+	first := readManifestMetadata([]string{firstDir})
+	if strings.Join(first.DeviceModels, ",") != "LE2117,OnePlus9" {
+		t.Fatalf("机型 = %#v，期望包含实际机型和指定机型", first.DeviceModels)
+	}
+	if strings.Join(first.DeviceTiers, ",") != "3" {
+		t.Fatalf("档位 = %#v，期望 3", first.DeviceTiers)
+	}
+	if strings.Join(first.DeviceSerials, ",") != "3897367a" {
+		t.Fatalf("设备 = %#v，期望 3897367a", first.DeviceSerials)
+	}
+	if strings.Join(first.JobNames, ",") != "DR2-Trunk-Android-Profiler" {
+		t.Fatalf("任务名 = %#v", first.JobNames)
+	}
+	if strings.Join(first.ForceAllFlows, ",") != "true" || strings.Join(first.ForceLowMemoryModes, ",") != "false" ||
+		strings.Join(first.RunAnalysis, ",") != "false" {
+		t.Fatalf("任务开关 = %#v / %#v / %#v", first.ForceAllFlows, first.ForceLowMemoryModes, first.RunAnalysis)
+	}
+	if strings.Join(first.Features, ",") != "managed" || strings.Join(first.Flows, ",") != "flow-a" {
+		t.Fatalf("第一个目录的 feature/flow = %#v / %#v", first.Features, first.Flows)
+	}
+	if len(first.Warnings) != 0 {
+		t.Fatalf("完整清单不应产生警告：%#v", first.Warnings)
+	}
+
+	second := readManifestMetadata([]string{secondDir})
+	if strings.Join(second.Features, ",") != "malloc" || strings.Join(second.Flows, ",") != "flow-b" {
+		t.Fatalf("第二个目录的 feature/flow = %#v / %#v", second.Features, second.Flows)
+	}
+}
+
+func Test清单缺少低内存开关时按内存模式回填筛选值(t *testing.T) {
+	runDir := t.TempDir()
+	loadDir := filepath.Join(runDir, "managed", "flow")
+	if err := os.MkdirAll(loadDir, 0o755); err != nil {
+		t.Fatalf("创建加载目录失败：%v", err)
+	}
+	manifest := `{"device_model":"Pixel 6","jobName":"Job","memory_mode":"default_detection"}`
+	if err := os.WriteFile(filepath.Join(runDir, "run_manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("写入清单失败：%v", err)
+	}
+
+	metadata := readManifestMetadata([]string{loadDir})
+	if strings.Join(metadata.ForceLowMemoryModes, ",") != "false" {
+		t.Fatalf("低内存筛选值 = %#v，期望按 default_detection 回填 false", metadata.ForceLowMemoryModes)
+	}
+}
+
+func Test任务预设接口从分析服务读取并缓存(t *testing.T) {
+	requests := 0
+	presetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/admin/task-presets" {
+			http.NotFound(w, r)
+			return
+		}
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"name":"低内存","forceAllFlows":false,"forceLowMemoryMode":true,` +
+			`"deviceSerial":"","deviceTier":3,"deviceModel":"OnePlus9","feature":"performance","flow":"enter_game","runAnalysis":true}]`))
+	}))
+	defer presetServer.Close()
+
+	state := newAppState()
+	state.analysisURL = presetServer.URL
+	recorder := httptest.NewRecorder()
+	state.handleTaskPresets(recorder, httptest.NewRequest(http.MethodGet, "/api/task-presets", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("预设接口状态码 = %d，响应：%s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		TaskPresets []taskPreset `json:"taskPresets"`
+		Warning     string       `json:"warning"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("解析预设响应失败：%v", err)
+	}
+	if response.Warning != "" || len(response.TaskPresets) != 1 || response.TaskPresets[0].Name != "低内存" {
+		t.Fatalf("预设响应 = %#v", response)
+	}
+	if response.TaskPresets[0].DeviceTier == nil || *response.TaskPresets[0].DeviceTier != 3 {
+		t.Fatalf("预设档位 = %#v，期望 3", response.TaskPresets[0].DeviceTier)
+	}
+
+	second := httptest.NewRecorder()
+	state.handleTaskPresets(second, httptest.NewRequest(http.MethodGet, "/api/task-presets", nil))
+	if requests != 1 {
+		t.Fatalf("缓存期内请求次数 = %d，期望 1", requests)
+	}
+}
+
+func Test任务预设接口在分析服务不可用时返回警告(t *testing.T) {
+	presetServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	unavailableURL := presetServer.URL
+	presetServer.Close()
+
+	state := newAppState()
+	state.analysisURL = unavailableURL
+	recorder := httptest.NewRecorder()
+	state.handleTaskPresets(recorder, httptest.NewRequest(http.MethodGet, "/api/task-presets", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("预设接口状态码 = %d，响应：%s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		TaskPresets []taskPreset `json:"taskPresets"`
+		Warning     string       `json:"warning"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("解析预设响应失败：%v", err)
+	}
+	if response.Warning == "" || len(response.TaskPresets) != 0 {
+		t.Fatalf("分析服务不可用时应返回警告且预设为空：%#v", response)
+	}
 }
 
 func Test多个加载目录会去重相同清单的筛选值和警告(t *testing.T) {

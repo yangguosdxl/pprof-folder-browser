@@ -29,12 +29,17 @@ import (
 var webFiles embed.FS
 
 type appState struct {
-	mu            sync.Mutex
-	compareMu     sync.Mutex
-	tabs          []*browserTab
-	nextTabNumber int
-	selectDir     dirSelector
-	storagePath   string
+	mu                 sync.Mutex
+	compareMu          sync.Mutex
+	presetsMu          sync.Mutex
+	tabs               []*browserTab
+	nextTabNumber      int
+	selectDir          dirSelector
+	storagePath        string
+	analysisURL        string
+	taskPresets        []taskPreset
+	taskPresetsAt      time.Time
+	taskPresetsWarning string
 }
 
 // dirSelector 封装系统目录选择能力，测试中会替换为不会弹窗的实现。
@@ -53,34 +58,73 @@ const (
 	pprofFallbackHost  = "127.0.0.1"
 	defaultTabNameBase = "页签"
 	diffResultDirName  = "diff-result"
+	// 分析服务接口：用于读取全部任务预设，供页签筛选使用。
+	analysisURLEnv      = "PPROF_FOLDER_BROWSER_ANALYSIS_URL"
+	defaultAnalysisURL  = "http://127.0.0.1:3214"
+	taskPresetsCacheTTL = 10 * time.Second
+	taskPresetsTimeout  = 2 * time.Second
 )
 
 type browserTab struct {
-	ID               string                   `json:"id"`
-	Name             string                   `json:"name"`
-	CreatedAt        time.Time                `json:"createdAt"`
-	RegistrationKey  string                   `json:"registrationKey,omitempty"`
-	Dirs             []string                 `json:"-"`
-	Profiles         []profileFile            `json:"-"`
-	Sessions         map[string]*pprofSession `json:"-"`
-	DeviceModels     []string                 `json:"-"`
-	JobNames         []string                 `json:"-"`
-	ManifestWarnings []string                 `json:"-"`
+	ID                  string                   `json:"id"`
+	Name                string                   `json:"name"`
+	CreatedAt           time.Time                `json:"createdAt"`
+	RegistrationKey     string                   `json:"registrationKey,omitempty"`
+	Dirs                []string                 `json:"-"`
+	Profiles            []profileFile            `json:"-"`
+	Sessions            map[string]*pprofSession `json:"-"`
+	DeviceModels        []string                 `json:"-"`
+	DeviceTiers         []string                 `json:"-"`
+	DeviceSerials       []string                 `json:"-"`
+	Features            []string                 `json:"-"`
+	Flows               []string                 `json:"-"`
+	ForceAllFlows       []string                 `json:"-"`
+	ForceLowMemoryModes []string                 `json:"-"`
+	RunAnalysis         []string                 `json:"-"`
+	JobNames            []string                 `json:"-"`
+	ManifestWarnings    []string                 `json:"-"`
 }
 
 type tabSummary struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	CreatedAt        time.Time `json:"createdAt"`
-	DeviceModels     []string  `json:"deviceModels"`
-	JobNames         []string  `json:"jobNames"`
-	ManifestWarnings []string  `json:"manifestWarnings"`
+	ID                  string    `json:"id"`
+	Name                string    `json:"name"`
+	CreatedAt           time.Time `json:"createdAt"`
+	DeviceModels        []string  `json:"deviceModels"`
+	DeviceTiers         []string  `json:"deviceTiers"`
+	DeviceSerials       []string  `json:"deviceSerials"`
+	Features            []string  `json:"features"`
+	Flows               []string  `json:"flows"`
+	ForceAllFlows       []string  `json:"forceAllFlows"`
+	ForceLowMemoryModes []string  `json:"forceLowMemoryModes"`
+	RunAnalysis         []string  `json:"runAnalysis"`
+	JobNames            []string  `json:"jobNames"`
+	ManifestWarnings    []string  `json:"manifestWarnings"`
 }
 
 type manifestMetadata struct {
-	DeviceModels []string
-	JobNames     []string
-	Warnings     []string
+	DeviceModels        []string
+	DeviceTiers         []string
+	DeviceSerials       []string
+	Features            []string
+	Flows               []string
+	ForceAllFlows       []string
+	ForceLowMemoryModes []string
+	RunAnalysis         []string
+	JobNames            []string
+	Warnings            []string
+}
+
+// taskPreset 对应分析服务 TaskPreset 接口字段，仅用于 pprof 浏览器筛选。
+type taskPreset struct {
+	Name               string `json:"name"`
+	ForceAllFlows      bool   `json:"forceAllFlows"`
+	ForceLowMemoryMode bool   `json:"forceLowMemoryMode"`
+	DeviceSerial       string `json:"deviceSerial"`
+	DeviceTier         *int   `json:"deviceTier"`
+	DeviceModel        string `json:"deviceModel"`
+	Feature            string `json:"feature"`
+	Flow               string `json:"flow"`
+	RunAnalysis        bool   `json:"runAnalysis"`
 }
 
 type profileFile struct {
@@ -172,10 +216,13 @@ func main() {
 		return
 	}
 	state := newPersistentAppState()
+	// 仅真实运行实例连接分析服务读取任务预设；测试构造的 appState 默认不访问网络。
+	state.analysisURL = analysisServiceURL()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/version", handleVersion)
 	mux.HandleFunc("GET /api/tabs", state.handleListTabs)
+	mux.HandleFunc("GET /api/task-presets", state.handleTaskPresets)
 	mux.HandleFunc("POST /api/tabs", state.handleCreateTab)
 	mux.HandleFunc("PUT /api/tabs", state.handleCreateTab)
 	mux.HandleFunc("PATCH /api/tabs", state.handleRenameTab)
@@ -417,15 +464,22 @@ func writePersistedState(path string, state persistedAppState) error {
 
 func newBrowserTab(id string, name string) *browserTab {
 	return &browserTab{
-		ID:               id,
-		Name:             name,
-		CreatedAt:        time.Now(),
-		Dirs:             []string{},
-		Profiles:         []profileFile{},
-		Sessions:         make(map[string]*pprofSession),
-		DeviceModels:     []string{},
-		JobNames:         []string{},
-		ManifestWarnings: []string{"尚未添加加载目录，无法定位 run_manifest.json"},
+		ID:                  id,
+		Name:                name,
+		CreatedAt:           time.Now(),
+		Dirs:                []string{},
+		Profiles:            []profileFile{},
+		Sessions:            make(map[string]*pprofSession),
+		DeviceModels:        []string{},
+		DeviceTiers:         []string{},
+		DeviceSerials:       []string{},
+		Features:            []string{},
+		Flows:               []string{},
+		ForceAllFlows:       []string{},
+		ForceLowMemoryModes: []string{},
+		RunAnalysis:         []string{},
+		JobNames:            []string{},
+		ManifestWarnings:    []string{"尚未添加加载目录，无法定位 run_manifest.json"},
 	}
 }
 
@@ -435,6 +489,77 @@ func listenAddr() string {
 		return defaultListenAddr
 	}
 	return addr
+}
+
+func analysisServiceURL() string {
+	value := strings.TrimSpace(os.Getenv(analysisURLEnv))
+	if value == "" {
+		return defaultAnalysisURL
+	}
+	return strings.TrimRight(value, "/")
+}
+
+// refreshTaskPresets 读取分析服务的全部任务预设；失败时保留旧值并记录告警。
+func (s *appState) refreshTaskPresets(force bool) {
+	s.mu.Lock()
+	baseURL := strings.TrimRight(strings.TrimSpace(s.analysisURL), "/")
+	fetchedAt := s.taskPresetsAt
+	s.mu.Unlock()
+	if baseURL == "" || (!force && time.Since(fetchedAt) < taskPresetsCacheTTL) {
+		return
+	}
+
+	s.presetsMu.Lock()
+	defer s.presetsMu.Unlock()
+	s.mu.Lock()
+	fetchedAt = s.taskPresetsAt
+	s.mu.Unlock()
+	if !force && time.Since(fetchedAt) < taskPresetsCacheTTL {
+		return
+	}
+
+	presets, err := fetchTaskPresets(baseURL + "/api/admin/task-presets")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskPresetsAt = time.Now()
+	if err != nil {
+		warning := fmt.Sprintf("读取分析任务预设失败（%s）：%v", baseURL, err)
+		if s.taskPresetsWarning != warning {
+			log.Print(warning)
+		}
+		s.taskPresetsWarning = warning
+		return
+	}
+	s.taskPresets = presets
+	s.taskPresetsWarning = ""
+}
+
+func fetchTaskPresets(endpoint string) ([]taskPreset, error) {
+	client := &http.Client{Timeout: taskPresetsTimeout}
+	response, err := client.Get(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	var presets []taskPreset
+	if err := json.NewDecoder(response.Body).Decode(&presets); err != nil {
+		return nil, err
+	}
+	for index := range presets {
+		presets[index].Name = strings.TrimSpace(presets[index].Name)
+	}
+	return presets, nil
+}
+
+func (s *appState) presetsSnapshot() ([]taskPreset, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	presets := make([]taskPreset, len(s.taskPresets))
+	copy(presets, s.taskPresets)
+	return presets, s.taskPresetsWarning
 }
 
 // requestLogWriter保留实际响应状态、已写字节和写出错误，定位客户端未收到响应的阶段。
@@ -479,6 +604,8 @@ func logRequest(next http.Handler) http.Handler {
 }
 
 func (s *appState) handleListTabs(w http.ResponseWriter, r *http.Request) {
+	// 分析服务未运行时只返回缓存或空预设，不阻断页签加载。
+	s.refreshTaskPresets(false)
 	s.mu.Lock()
 	activeTabID := ""
 	if len(s.tabs) > 0 {
@@ -486,10 +613,22 @@ func (s *appState) handleListTabs(w http.ResponseWriter, r *http.Request) {
 	}
 	tabs := cloneTabs(s.tabs)
 	s.mu.Unlock()
+	presets, warning := s.presetsSnapshot()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tabs":        tabs,
-		"activeTabId": activeTabID,
+		"tabs":               tabs,
+		"activeTabId":        activeTabID,
+		"taskPresets":        presets,
+		"taskPresetsWarning": warning,
+	})
+}
+
+func (s *appState) handleTaskPresets(w http.ResponseWriter, r *http.Request) {
+	s.refreshTaskPresets(false)
+	presets, warning := s.presetsSnapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"taskPresets": presets,
+		"warning":     warning,
 	})
 }
 
@@ -1415,6 +1554,13 @@ func filterProfilesByDirs(profiles []profileFile, dirs []string) []profileFile {
 func refreshTabManifestMetadata(tab *browserTab) {
 	metadata := readManifestMetadata(tab.Dirs)
 	tab.DeviceModels = metadata.DeviceModels
+	tab.DeviceTiers = metadata.DeviceTiers
+	tab.DeviceSerials = metadata.DeviceSerials
+	tab.Features = metadata.Features
+	tab.Flows = metadata.Flows
+	tab.ForceAllFlows = metadata.ForceAllFlows
+	tab.ForceLowMemoryModes = metadata.ForceLowMemoryModes
+	tab.RunAnalysis = metadata.RunAnalysis
 	tab.JobNames = metadata.JobNames
 	tab.ManifestWarnings = metadata.Warnings
 	for _, warning := range metadata.Warnings {
@@ -1424,61 +1570,248 @@ func refreshTabManifestMetadata(tab *browserTab) {
 
 func readManifestMetadata(dirs []string) manifestMetadata {
 	metadata := manifestMetadata{
-		DeviceModels: []string{},
-		JobNames:     []string{},
-		Warnings:     []string{},
+		DeviceModels:        []string{},
+		DeviceTiers:         []string{},
+		DeviceSerials:       []string{},
+		Features:            []string{},
+		Flows:               []string{},
+		ForceAllFlows:       []string{},
+		ForceLowMemoryModes: []string{},
+		RunAnalysis:         []string{},
+		JobNames:            []string{},
+		Warnings:            []string{},
 	}
 	if len(dirs) == 0 {
 		metadata.Warnings = append(metadata.Warnings, "尚未添加加载目录，无法定位 run_manifest.json")
 		return metadata
 	}
 
-	seenManifests := make(map[string]struct{}, len(dirs))
+	type cachedManifest struct {
+		ok       bool
+		fields   map[string]json.RawMessage
+		features []manifestFeatureEntry
+	}
+	cache := make(map[string]cachedManifest, len(dirs))
+	collected := make(map[string]struct{}, len(dirs))
+	seenWarnings := make(map[string]struct{}, len(dirs))
+	addWarning := func(warning string) {
+		if warning == "" {
+			return
+		}
+		if _, exists := seenWarnings[warning]; exists {
+			return
+		}
+		seenWarnings[warning] = struct{}{}
+		metadata.Warnings = append(metadata.Warnings, warning)
+	}
+
 	for _, dir := range dirs {
-		manifestPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Clean(dir))), "run_manifest.json")
+		manifestDir := filepath.Dir(filepath.Dir(filepath.Clean(dir)))
+		manifestPath := filepath.Join(manifestDir, "run_manifest.json")
 		manifestKey := strings.ToLower(manifestPath)
-		if _, exists := seenManifests[manifestKey]; exists {
-			continue
-		}
-		seenManifests[manifestKey] = struct{}{}
-
-		data, err := os.ReadFile(manifestPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				metadata.Warnings = append(metadata.Warnings,
-					fmt.Sprintf("清单文件不存在：%s（加载目录：%s）", manifestPath, dir))
-			} else {
-				metadata.Warnings = append(metadata.Warnings,
-					fmt.Sprintf("读取清单文件失败：%s（加载目录：%s）：%v", manifestPath, dir, err))
+		parsed, exists := cache[manifestKey]
+		if !exists {
+			data, err := os.ReadFile(manifestPath)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					addWarning(fmt.Sprintf("清单文件不存在：%s（加载目录：%s）", manifestPath, dir))
+				} else {
+					addWarning(fmt.Sprintf("读取清单文件失败：%s（加载目录：%s）：%v", manifestPath, dir, err))
+				}
+				cache[manifestKey] = cachedManifest{}
+				continue
 			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				addWarning(fmt.Sprintf("清单 JSON 无效：%s：%v", manifestPath, err))
+				cache[manifestKey] = cachedManifest{}
+				continue
+			}
+			parsed = cachedManifest{ok: true, fields: fields, features: readManifestFeatures(fields)}
+			cache[manifestKey] = parsed
+		}
+		if !parsed.ok {
 			continue
 		}
 
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(data, &fields); err != nil {
-			metadata.Warnings = append(metadata.Warnings,
-				fmt.Sprintf("清单 JSON 无效：%s：%v", manifestPath, err))
-			continue
+		if _, exists := collected[manifestKey]; !exists {
+			collected[manifestKey] = struct{}{}
+			// 机型与任务名是既有必填筛选字段，缺失时保留明确告警。
+			deviceModel, warning := readRequiredManifestString(parsed.fields, "device_model", manifestPath)
+			if warning != "" {
+				addWarning(warning)
+			} else {
+				metadata.DeviceModels = appendUniqueString(metadata.DeviceModels, deviceModel)
+			}
+			jobName, warning := readRequiredManifestString(parsed.fields, "jobName", manifestPath)
+			if warning != "" {
+				addWarning(warning)
+			} else {
+				metadata.JobNames = appendUniqueString(metadata.JobNames, jobName)
+			}
+
+			// 以下分析任务参数均为可选字段：历史清单缺失时不产生告警，仅不参与对应筛选。
+			if value := readOptionalManifestString(parsed.fields, "device_id"); value != "" {
+				metadata.DeviceSerials = appendUniqueString(metadata.DeviceSerials, value)
+			}
+			if value := readOptionalManifestString(parsed.fields, "requested_device_model"); value != "" {
+				metadata.DeviceModels = appendUniqueString(metadata.DeviceModels, value)
+			}
+			if value, ok := readOptionalManifestInt(parsed.fields, "device_tier"); ok {
+				metadata.DeviceTiers = appendUniqueString(metadata.DeviceTiers, strconv.Itoa(value))
+			}
+			if value, ok := readOptionalManifestBool(parsed.fields, "force_all_flows"); ok {
+				metadata.ForceAllFlows = appendUniqueString(metadata.ForceAllFlows, strconv.FormatBool(value))
+			}
+			if value, ok := readOptionalManifestBool(parsed.fields, "force_low_memory_mode"); ok {
+				metadata.ForceLowMemoryModes = appendUniqueString(metadata.ForceLowMemoryModes, strconv.FormatBool(value))
+			} else if mode := readOptionalManifestString(parsed.fields, "memory_mode"); mode == "low_memory" || mode == "default_detection" {
+				// 旧清单没有开关时按内存模式事实回填，避免同一参数出现两种筛选依据。
+				metadata.ForceLowMemoryModes = appendUniqueString(metadata.ForceLowMemoryModes,
+					strconv.FormatBool(mode == "low_memory"))
+			}
+			if value, ok := readOptionalManifestBool(parsed.fields, "run_analysis"); ok {
+				metadata.RunAnalysis = appendUniqueString(metadata.RunAnalysis, strconv.FormatBool(value))
+			}
+			// 仅有指定值且缺少 features 数组时才退回到任务参数，避免把整轮任务参数算进每个页签。
+			if len(parsed.features) == 0 {
+				if value := readOptionalManifestString(parsed.fields, "selected_feature"); value != "" {
+					metadata.Features = appendUniqueString(metadata.Features, value)
+				}
+				if value := readOptionalManifestString(parsed.fields, "selected_flow"); value != "" {
+					metadata.Flows = appendUniqueString(metadata.Flows, value)
+				}
+			}
 		}
 
-		deviceModel, warning := readRequiredManifestString(fields, "device_model", manifestPath)
-		if warning != "" {
-			metadata.Warnings = append(metadata.Warnings, warning)
-		} else {
-			metadata.DeviceModels = appendUniqueString(metadata.DeviceModels, deviceModel)
-		}
-
-		jobName, warning := readRequiredManifestString(fields, "jobName", manifestPath)
-		if warning != "" {
-			metadata.Warnings = append(metadata.Warnings, warning)
-		} else {
-			metadata.JobNames = appendUniqueString(metadata.JobNames, jobName)
-		}
+		addFeatureFlowFromLoadDir(&metadata, parsed.features, manifestDir, dir)
 	}
 
 	sort.Strings(metadata.DeviceModels)
+	sort.Strings(metadata.DeviceTiers)
+	sort.Strings(metadata.DeviceSerials)
+	sort.Strings(metadata.Features)
+	sort.Strings(metadata.Flows)
+	sort.Strings(metadata.ForceAllFlows)
+	sort.Strings(metadata.ForceLowMemoryModes)
+	sort.Strings(metadata.RunAnalysis)
 	sort.Strings(metadata.JobNames)
 	return metadata
+}
+
+// manifestFeatureEntry 对应 run_manifest.json 中 features 数组的 feature/flow 身份。
+type manifestFeatureEntry struct {
+	Name string
+	Flow string
+}
+
+func readManifestFeatures(fields map[string]json.RawMessage) []manifestFeatureEntry {
+	raw, exists := fields["features"]
+	if !exists {
+		return nil
+	}
+	var entries []struct {
+		Name string `json:"name"`
+		Flow string `json:"flow"`
+	}
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil
+	}
+	result := make([]manifestFeatureEntry, 0, len(entries))
+	for _, entry := range entries {
+		name := strings.TrimSpace(entry.Name)
+		flow := strings.TrimSpace(entry.Flow)
+		if name == "" && flow == "" {
+			continue
+		}
+		result = append(result, manifestFeatureEntry{Name: name, Flow: flow})
+	}
+	return result
+}
+
+// addFeatureFlowFromLoadDir 优先按页签目录自身的 feature/flow 归入筛选，避免同一轮的多个页签互相匹配。
+func addFeatureFlowFromLoadDir(metadata *manifestMetadata, features []manifestFeatureEntry, manifestDir string, loadDir string) {
+	if len(features) == 0 {
+		return
+	}
+	if name, flow, ok := featureFlowFromLoadDir(manifestDir, loadDir); ok {
+		for _, entry := range features {
+			if strings.EqualFold(entry.Name, name) && strings.EqualFold(entry.Flow, flow) {
+				if entry.Name != "" {
+					metadata.Features = appendUniqueString(metadata.Features, entry.Name)
+				}
+				if entry.Flow != "" {
+					metadata.Flows = appendUniqueString(metadata.Flows, entry.Flow)
+				}
+				return
+			}
+		}
+	}
+	// 目录层级无法对应具体条目时退回清单汇总值，保证历史结构仍可筛选。
+	for _, entry := range features {
+		if entry.Name != "" {
+			metadata.Features = appendUniqueString(metadata.Features, entry.Name)
+		}
+		if entry.Flow != "" {
+			metadata.Flows = appendUniqueString(metadata.Flows, entry.Flow)
+		}
+	}
+}
+
+func featureFlowFromLoadDir(manifestDir string, loadDir string) (string, string, bool) {
+	rel, err := filepath.Rel(manifestDir, filepath.Clean(loadDir))
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return "", "", false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
+func readOptionalManifestString(fields map[string]json.RawMessage, field string) string {
+	raw, exists := fields[field]
+	if !exists {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func readOptionalManifestBool(fields map[string]json.RawMessage, field string) (bool, bool) {
+	raw, exists := fields[field]
+	if !exists {
+		return false, false
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false, false
+	}
+	return value, true
+}
+
+func readOptionalManifestInt(fields map[string]json.RawMessage, field string) (int, bool) {
+	raw, exists := fields[field]
+	if !exists {
+		return 0, false
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return 0, false
+		}
+		number = json.Number(strings.TrimSpace(text))
+	}
+	value, err := strconv.Atoi(number.String())
+	if err != nil || value <= 0 {
+		return 0, false
+	}
+	return value, true
 }
 
 func readRequiredManifestString(fields map[string]json.RawMessage, field string, manifestPath string) (string, string) {
@@ -1509,12 +1842,19 @@ func appendUniqueString(values []string, value string) []string {
 
 func cloneTab(tab *browserTab) tabSummary {
 	return tabSummary{
-		ID:               tab.ID,
-		Name:             tab.Name,
-		CreatedAt:        tab.CreatedAt,
-		DeviceModels:     cloneStrings(tab.DeviceModels),
-		JobNames:         cloneStrings(tab.JobNames),
-		ManifestWarnings: cloneStrings(tab.ManifestWarnings),
+		ID:                  tab.ID,
+		Name:                tab.Name,
+		CreatedAt:           tab.CreatedAt,
+		DeviceModels:        cloneStrings(tab.DeviceModels),
+		DeviceTiers:         cloneStrings(tab.DeviceTiers),
+		DeviceSerials:       cloneStrings(tab.DeviceSerials),
+		Features:            cloneStrings(tab.Features),
+		Flows:               cloneStrings(tab.Flows),
+		ForceAllFlows:       cloneStrings(tab.ForceAllFlows),
+		ForceLowMemoryModes: cloneStrings(tab.ForceLowMemoryModes),
+		RunAnalysis:         cloneStrings(tab.RunAnalysis),
+		JobNames:            cloneStrings(tab.JobNames),
+		ManifestWarnings:    cloneStrings(tab.ManifestWarnings),
 	}
 }
 

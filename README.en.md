@@ -11,6 +11,7 @@
 - Display scan results as a directory tree while preserving each profile's relative folder hierarchy.
 - Select a profile to inspect its size, modification time, source folder, and full path in a detail panel.
 - Filter results by file name, path, or source folder.
+- Filter tabs by analysis task parameters (preset, device tier, device model, device serial, feature, flow, forced low-memory mode, forced all flows, run analysis, job name). Presets are read from the analysis server.
 - Sort results by file name or file size, with folders kept before files.
 - Open a profile by starting `go tool pprof -http` and launching the pprof Web UI in a new browser window.
 - Reuse an existing pprof session for the same profile file.
@@ -56,6 +57,8 @@ Linux/macOS:
 ```bash
 PPROF_FOLDER_BROWSER_ADDR=127.0.0.1:18080 go run .
 ```
+
+Task presets are read from `GET /api/admin/task-presets` on the analysis server. The default address is `http://127.0.0.1:3214`; override it with `PPROF_FOLDER_BROWSER_ANALYSIS_URL`.
 
 ## Build
 

@@ -4,8 +4,17 @@ const state = {
   editingTabId: "",
   comparing: false,
   compareTabId: "",
+  taskPresets: [],
   tabFilters: {
+    preset: "",
+    deviceTier: "",
     deviceModel: "",
+    deviceSerial: "",
+    feature: "",
+    flow: "",
+    forceLowMemoryMode: "",
+    forceAllFlows: "",
+    runAnalysis: "",
     jobName: "",
   },
   views: {},
@@ -26,8 +35,62 @@ const sidebarResizeHandleLeft = browserDocument?.querySelector("#sidebarResizeHa
 const sidebarResizeHandleRight = browserDocument?.querySelector("#sidebarResizeHandleRight");
 const tabList = browserDocument?.querySelector("#tabList");
 const addTabBtn = browserDocument?.querySelector("#addTabBtn");
+const taskPresetFilter = browserDocument?.querySelector("#taskPresetFilter");
+const deviceTierFilter = browserDocument?.querySelector("#deviceTierFilter");
 const deviceModelFilter = browserDocument?.querySelector("#deviceModelFilter");
+const deviceSerialFilter = browserDocument?.querySelector("#deviceSerialFilter");
+const featureFilter = browserDocument?.querySelector("#featureFilter");
+const flowFilter = browserDocument?.querySelector("#flowFilter");
+const forceLowMemoryModeFilter = browserDocument?.querySelector("#forceLowMemoryModeFilter");
+const forceAllFlowsFilter = browserDocument?.querySelector("#forceAllFlowsFilter");
+const runAnalysisFilter = browserDocument?.querySelector("#runAnalysisFilter");
 const jobNameFilter = browserDocument?.querySelector("#jobNameFilter");
+const tabFilterSummary = browserDocument?.querySelector("#tabFilterSummary");
+const clearTabFiltersBtn = browserDocument?.querySelector("#clearTabFiltersBtn");
+
+// 页签筛选字段：与分析服任务参数一一对应，全部条件使用“且”关系。
+const tabFilterFields = [
+  {
+    key: "deviceTier",
+    selectId: "deviceTierFilter",
+    field: "deviceTiers",
+    allLabel: "全部档位",
+    optionLabel: (value) => `${value} 档`,
+    numeric: true,
+  },
+  { key: "deviceModel", selectId: "deviceModelFilter", field: "deviceModels", allLabel: "全部机型" },
+  { key: "deviceSerial", selectId: "deviceSerialFilter", field: "deviceSerials", allLabel: "全部设备" },
+  { key: "feature", selectId: "featureFilter", field: "features", allLabel: "全部 Feature" },
+  { key: "flow", selectId: "flowFilter", field: "flows", allLabel: "全部 Flow" },
+  {
+    key: "forceLowMemoryMode",
+    selectId: "forceLowMemoryModeFilter",
+    field: "forceLowMemoryModes",
+    allLabel: "全部",
+    optionLabels: { true: "开启", false: "关闭" },
+    searchLabels: { true: "强制低内存", false: "默认检测" },
+    valueOrder: ["true", "false"],
+  },
+  {
+    key: "forceAllFlows",
+    selectId: "forceAllFlowsFilter",
+    field: "forceAllFlows",
+    allLabel: "全部",
+    optionLabels: { true: "是", false: "否" },
+    searchLabels: { true: "强制所有 flow", false: "未强制所有 flow" },
+    valueOrder: ["true", "false"],
+  },
+  {
+    key: "runAnalysis",
+    selectId: "runAnalysisFilter",
+    field: "runAnalysis",
+    allLabel: "全部",
+    optionLabels: { true: "是", false: "否" },
+    searchLabels: { true: "执行 AI 分析", false: "仅采集" },
+    valueOrder: ["true", "false"],
+  },
+  { key: "jobName", selectId: "jobNameFilter", field: "jobNames", allLabel: "全部任务" },
+];
 const dirForm = browserDocument?.querySelector("#dirForm");
 const dirInput = browserDocument?.querySelector("#dirInput");
 const chooseDirBtn = browserDocument?.querySelector("#chooseDirBtn");
@@ -233,7 +296,7 @@ function renderTabs() {
     const timeDiff = Date.parse(b.createdAt || "") - Date.parse(a.createdAt || "");
     return Number.isNaN(timeDiff) || timeDiff === 0 ? b.id.localeCompare(a.id) : timeDiff;
   });
-  const visibleTabs = filterTabs(sortedTabs, state.tabFilters.deviceModel, state.tabFilters.jobName);
+  const visibleTabs = filterTabs(sortedTabs, state.tabFilters, state.taskPresets);
   const tabItemsHtml = visibleTabs
     .map((tab) => {
       const active = tab.id === state.activeTabId;
@@ -297,49 +360,132 @@ function renderTabs() {
     .join("");
   tabList.innerHTML = tabItemsHtml || `<div class="tab-filter-empty">没有匹配的页签</div>`;
 
+  updateTabFilterSummary(visibleTabs.length, sortedTabs.length);
   focusEditingTabInput();
   renderCompareControls();
   renderManifestWarningPanel();
 }
 
 function renderTabFilters() {
-  if (!deviceModelFilter || !jobNameFilter) return;
-  state.tabFilters.deviceModel = renderTabFilterOptions(
-    deviceModelFilter,
-    "全部机型",
-    uniqueTabMetadataValues(state.tabs, "deviceModels"),
-    state.tabFilters.deviceModel,
-  );
-  state.tabFilters.jobName = renderTabFilterOptions(
-    jobNameFilter,
-    "全部任务",
-    uniqueTabMetadataValues(state.tabs, "jobNames"),
-    state.tabFilters.jobName,
-  );
+  if (taskPresetFilter) {
+    const presetNames = (Array.isArray(state.taskPresets) ? state.taskPresets : [])
+      .map((preset) => preset.name)
+      .filter(Boolean);
+    taskPresetFilter.innerHTML = [
+      `<option value="">全部预设</option>`,
+      ...presetNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`),
+    ].join("");
+    taskPresetFilter.value = presetNames.includes(state.tabFilters.preset) ? state.tabFilters.preset : "";
+    state.tabFilters.preset = taskPresetFilter.value;
+  }
+
+  for (const definition of tabFilterFields) {
+    const select = browserDocument?.querySelector(`#${definition.selectId}`);
+    if (!select) continue;
+    state.tabFilters[definition.key] = renderTabFilterOptions(
+      select,
+      definition,
+      uniqueTabMetadataValues(state.tabs, definition),
+      state.tabFilters[definition.key] || "",
+    );
+  }
 }
 
-function renderTabFilterOptions(select, defaultLabel, values, selectedValue) {
+function renderTabFilterOptions(select, definition, values, selectedValue) {
   const effectiveValue = values.includes(selectedValue) ? selectedValue : "";
   select.innerHTML = [
-    `<option value="">${escapeHtml(defaultLabel)}</option>`,
-    ...values.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`),
+    `<option value="">${escapeHtml(definition.allLabel)}</option>`,
+    ...values.map(
+      (value) => `<option value="${escapeHtml(value)}">${escapeHtml(filterOptionLabel(definition, value))}</option>`,
+    ),
   ].join("");
   select.value = effectiveValue;
   return effectiveValue;
 }
 
-function uniqueTabMetadataValues(tabs, field) {
-  return [...new Set(tabs.flatMap((tab) => (Array.isArray(tab[field]) ? tab[field] : [])))].sort((left, right) =>
-    left.localeCompare(right, "zh-CN", { sensitivity: "base" }),
-  );
+function filterOptionLabel(definition, value) {
+  if (definition.optionLabels && Object.prototype.hasOwnProperty.call(definition.optionLabels, value)) {
+    return definition.optionLabels[value];
+  }
+  return definition.optionLabel ? definition.optionLabel(value) : value;
 }
 
-function filterTabs(tabs, deviceModel, jobName) {
+function uniqueTabMetadataValues(tabs, definition) {
+  const values = [...new Set(tabs.flatMap((tab) => (Array.isArray(tab[definition.field]) ? tab[definition.field] : [])))];
+  if (definition.numeric) {
+    return values.sort((left, right) => Number(left) - Number(right));
+  }
+  if (definition.valueOrder) {
+    return values.sort((left, right) => definition.valueOrder.indexOf(left) - definition.valueOrder.indexOf(right));
+  }
+  return values.sort((left, right) => left.localeCompare(right, "zh-CN", { sensitivity: "base" }));
+}
+
+function filterTabs(tabs, filters = {}, taskPresets = []) {
+  const activeFilters = filters || {};
+  const activePreset = (Array.isArray(taskPresets) ? taskPresets : []).find(
+    (preset) => preset.name === (activeFilters.preset || ""),
+  );
   return tabs.filter((tab) => {
-    const matchesDevice = !deviceModel || (tab.deviceModels || []).includes(deviceModel);
-    const matchesJob = !jobName || (tab.jobNames || []).includes(jobName);
-    return matchesDevice && matchesJob;
+    if (activePreset && !tabMatchesPreset(tab, activePreset)) return false;
+    return tabFilterFields.every((definition) => {
+      const selected = activeFilters[definition.key] || "";
+      return !selected || tabHasValue(tab, definition.field, selected);
+    });
   });
+}
+
+function tabHasValue(tab, field, expected) {
+  const values = Array.isArray(tab?.[field]) ? tab[field] : [];
+  const needle = String(expected).toLocaleLowerCase("zh-CN");
+  return values.some((value) => String(value).toLocaleLowerCase("zh-CN") === needle);
+}
+
+function tabMatchesPreset(tab, preset) {
+  if (!preset) return true;
+  const checks = [];
+  if (preset.deviceTier) checks.push(tabHasValue(tab, "deviceTiers", String(preset.deviceTier)));
+  if (preset.deviceModel) checks.push(tabHasValue(tab, "deviceModels", preset.deviceModel));
+  if (preset.deviceSerial) checks.push(tabHasValue(tab, "deviceSerials", preset.deviceSerial));
+  if (preset.feature) checks.push(tabHasValue(tab, "features", preset.feature));
+  if (preset.flow) checks.push(tabHasValue(tab, "flows", preset.flow));
+  checks.push(tabHasValue(tab, "forceLowMemoryModes", String(preset.forceLowMemoryMode !== false)));
+  checks.push(tabHasValue(tab, "forceAllFlows", String(Boolean(preset.forceAllFlows))));
+  checks.push(tabHasValue(tab, "runAnalysis", String(preset.runAnalysis !== false)));
+  return checks.every(Boolean);
+}
+
+function tabFilterSearchText(tab, taskPresets = []) {
+  if (!tab) return "";
+  const parts = [tab.name];
+  for (const definition of tabFilterFields) {
+    const values = Array.isArray(tab[definition.field]) ? tab[definition.field] : [];
+    for (const value of values) {
+      parts.push(value, filterOptionLabel(definition, value));
+      if (definition.searchLabels?.[value]) {
+        parts.push(definition.searchLabels[value]);
+      }
+    }
+  }
+  const matchedPresetNames = (Array.isArray(taskPresets) ? taskPresets : [])
+    .filter((preset) => tabMatchesPreset(tab, preset))
+    .map((preset) => preset.name);
+  parts.push(...matchedPresetNames);
+  return parts.filter(Boolean).join(" ");
+}
+
+function updateTabFilterSummary(visibleCount, totalCount) {
+  if (!tabFilterSummary) return;
+  tabFilterSummary.textContent = visibleCount === totalCount
+    ? `共 ${totalCount} 个页签`
+    : `显示 ${visibleCount} / ${totalCount} 个页签`;
+}
+
+function clearTabFilters() {
+  for (const key of Object.keys(state.tabFilters)) {
+    state.tabFilters[key] = "";
+  }
+  renderTabs();
 }
 
 function tabDisplayName(tab) {
@@ -603,11 +749,13 @@ function filteredProfiles() {
   if (!keyword) {
     return view.profiles;
   }
-  return view.profiles.filter((profile) => profileMatchesFilter(profile, keyword));
+  // 右侧文件过滤同时匹配当前页签的任务参数和预设名，左右两侧筛选口径一致。
+  const context = tabFilterSearchText(activeTab(), state.taskPresets);
+  return view.profiles.filter((profile) => profileMatchesFilter(profile, keyword, context));
 }
 
-function profileMatchesFilter(profile, keyword) {
-  return `${profile.name} ${profile.path} ${profile.dir}`.toLowerCase().includes(keyword);
+function profileMatchesFilter(profile, keyword, extraText = "") {
+  return `${profile.name} ${profile.path} ${profile.dir} ${extraText}`.toLowerCase().includes(keyword);
 }
 
 function renderProfileDetail() {
@@ -907,6 +1055,8 @@ function nextSort(currentSort, field) {
 
 async function loadTabs() {
   const data = await api("/api/tabs");
+  if (Array.isArray(data.taskPresets)) state.taskPresets = data.taskPresets;
+  if (data.taskPresetsWarning) log(data.taskPresetsWarning);
   const storedActiveTabId = loadStoredActiveTabId();
   state.tabs = data.tabs || [];
   if (!state.tabs.some((tab) => tab.id === state.editingTabId)) {
@@ -922,6 +1072,21 @@ async function loadTabs() {
   }
   storeActiveTabId(state.activeTabId);
   renderTabs();
+}
+
+async function loadTaskPresets() {
+  try {
+    const data = await api("/api/task-presets");
+    if (Array.isArray(data.taskPresets)) state.taskPresets = data.taskPresets;
+    if (data.warning) log(data.warning);
+    if (state.editingTabId) {
+      renderTabFilters();
+    } else {
+      renderTabs();
+    }
+  } catch (error) {
+    log(`读取分析任务预设失败：${error.message}`);
+  }
 }
 
 async function createTab() {
@@ -1452,20 +1617,33 @@ function boot() {
     if (!event.target.closest(".compare-combobox")) closeCompareOptions();
   });
   chooseDirBtn.addEventListener("click", chooseDir);
-  deviceModelFilter.addEventListener("change", () => {
-    state.tabFilters.deviceModel = deviceModelFilter.value;
+  for (const definition of tabFilterFields) {
+    const select = browserDocument?.querySelector(`#${definition.selectId}`);
+    if (!select) continue;
+    select.addEventListener("change", () => {
+      state.tabFilters[definition.key] = select.value;
+      renderTabs();
+    });
+  }
+  taskPresetFilter?.addEventListener("change", () => {
+    state.tabFilters.preset = taskPresetFilter.value;
     renderTabs();
   });
-  jobNameFilter.addEventListener("change", () => {
-    state.tabFilters.jobName = jobNameFilter.value;
-    renderTabs();
-  });
+  clearTabFiltersBtn?.addEventListener("click", clearTabFilters);
   clearSessionsBtn.addEventListener("click", clearSessions);
   sortNameBtn.addEventListener("click", () => toggleSort("name"));
   sortSizeBtn.addEventListener("click", () => toggleSort("size"));
   filterInput.addEventListener("input", () => {
     currentView().filter = filterInput.value;
     applyProfileSearch();
+  });
+
+  // 从分析服务页面切回时刷新预设列表，新增预设无需刷新整个页面。
+  let lastPresetRefreshAt = 0;
+  browserWindow?.addEventListener("focus", () => {
+    if (Date.now() - lastPresetRefreshAt < 5000) return;
+    lastPresetRefreshAt = Date.now();
+    loadTaskPresets();
   });
 
   loadTabs()
@@ -1615,6 +1793,8 @@ if (typeof module !== "undefined") {
     profileMatchesFilter,
     matchingCompareTabs,
     filterTabs,
+    tabFilterSearchText,
+    tabMatchesPreset,
     renderManifestWarnings,
     sortProfileList,
     tabDisplayName,
