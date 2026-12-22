@@ -259,6 +259,11 @@ body.resizing-sidebar {
   padding: 0 2px 2px 0;
 }
 
+/* 作者样式的 display:grid 会覆盖浏览器默认的 [hidden] 规则，收起时必须显式隐藏。 */
+.tab-filters[hidden] {
+  display: none;
+}
+
 .tab-filter-field {
   display: grid;
   gap: 4px;

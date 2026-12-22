@@ -1094,6 +1094,17 @@ func Test清单异常会返回包含具体路径的警告(t *testing.T) {
 	})
 }
 
+func Test筛选栏收起时显式隐藏(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	staticHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/style.css", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("style.css 状态码 = %d", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), ".tab-filters[hidden]") {
+		t.Fatal("style.css 缺少 .tab-filters[hidden] 隐藏规则，作者样式会覆盖 hidden 属性")
+	}
+}
+
 func Test清单读取分析任务参数并按目录归入Feature和Flow(t *testing.T) {
 	runDir := t.TempDir()
 	firstDir := filepath.Join(runDir, "managed", "flow-a")
