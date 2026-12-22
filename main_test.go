@@ -946,7 +946,7 @@ func Test静态页面包含页签机型和任务筛选栏(t *testing.T) {
 	for _, id := range []string{
 		`id="taskPresetFilter"`, `id="deviceTierFilter"`, `id="deviceModelFilter"`,
 		`id="deviceSerialFilter"`, `id="featureFilter"`, `id="flowFilter"`,
-		`id="forceLowMemoryModeFilter"`, `id="forceAllFlowsFilter"`, `id="runAnalysisFilter"`,
+		`id="forceLowMemoryModeFilter"`, `id="forceAllFlowsFilter"`,
 		`id="jobNameFilter"`, `id="clearTabFiltersBtn"`,
 	} {
 		if !strings.Contains(body, id) {

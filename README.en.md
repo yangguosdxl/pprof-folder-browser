@@ -11,7 +11,7 @@
 - Display scan results as a directory tree while preserving each profile's relative folder hierarchy.
 - Select a profile to inspect its size, modification time, source folder, and full path in a detail panel.
 - Filter results by file name, path, or source folder.
-- Filter tabs by analysis task parameters (preset, device tier, device model, device serial, feature, flow, forced low-memory mode, forced all flows, run analysis, job name). Presets are read from the analysis server.
+- Filter tabs by analysis task parameters (preset, device tier, device model, device serial, feature, flow, forced low-memory mode, forced all flows, job name). Presets are read from the analysis server.
 - Sort results by file name or file size, with folders kept before files.
 - Open a profile by starting `go tool pprof -http` and launching the pprof Web UI in a new browser window.
 - Reuse an existing pprof session for the same profile file.

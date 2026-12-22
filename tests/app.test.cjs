@@ -11,6 +11,7 @@ const {
   filterTabs,
   tabFilterSearchText,
   tabMatchesPreset,
+  uniqueTabMetadataValues,
   pathWithTab,
   profileMatchesFilter,
   renderManifestWarnings,
@@ -180,7 +181,6 @@ test("全部任务参数筛选使用且关系", () => {
         flow: "enter_game",
         forceLowMemoryMode: "true",
         forceAllFlows: "false",
-        runAnalysis: "true",
       },
       [],
     ).map((tab) => tab.id),
@@ -272,6 +272,25 @@ test("右侧过滤文本包含任务参数、开关标签和匹配的预设名",
   const profile = { name: "heap.pprof", path: "D:/profiles/heap.pprof", dir: "D:/profiles" };
   assert.equal(profileMatchesFilter(profile, "低内存任务", text), true);
   assert.equal(profileMatchesFilter(profile, "不存在的参数", text), false);
+});
+
+test("开关类筛选固定提供两个选项且强制低内存使用开关标签", () => {
+  const tabs = [
+    { id: "tab-1", forceLowMemoryModes: ["false"], forceAllFlows: ["false"] },
+  ];
+  const lowMemory = {
+    key: "forceLowMemoryMode",
+    field: "forceLowMemoryModes",
+    optionLabels: { true: "开", false: "关" },
+    valueOrder: ["true", "false"],
+  };
+  const forceAll = { key: "forceAllFlows", field: "forceAllFlows", valueOrder: ["true", "false"] };
+
+  const lowMemoryValues = uniqueTabMetadataValues(tabs, lowMemory);
+  assert.deepEqual(lowMemoryValues, ["true", "false"]);
+  assert.equal(lowMemory.optionLabels[lowMemoryValues[0]], "开");
+  assert.equal(lowMemory.optionLabels[lowMemoryValues[1]], "关");
+  assert.deepEqual(uniqueTabMetadataValues(tabs, forceAll), ["true", "false"]);
 });
 
 test("存在清单警告时页签名前显示星号并生成右侧警告", () => {

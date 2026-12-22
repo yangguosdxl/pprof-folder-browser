@@ -14,7 +14,6 @@ const state = {
     flow: "",
     forceLowMemoryMode: "",
     forceAllFlows: "",
-    runAnalysis: "",
     jobName: "",
   },
   views: {},
@@ -43,7 +42,6 @@ const featureFilter = browserDocument?.querySelector("#featureFilter");
 const flowFilter = browserDocument?.querySelector("#flowFilter");
 const forceLowMemoryModeFilter = browserDocument?.querySelector("#forceLowMemoryModeFilter");
 const forceAllFlowsFilter = browserDocument?.querySelector("#forceAllFlowsFilter");
-const runAnalysisFilter = browserDocument?.querySelector("#runAnalysisFilter");
 const jobNameFilter = browserDocument?.querySelector("#jobNameFilter");
 const tabFilterSummary = browserDocument?.querySelector("#tabFilterSummary");
 const clearTabFiltersBtn = browserDocument?.querySelector("#clearTabFiltersBtn");
@@ -67,7 +65,7 @@ const tabFilterFields = [
     selectId: "forceLowMemoryModeFilter",
     field: "forceLowMemoryModes",
     allLabel: "全部",
-    optionLabels: { true: "开启", false: "关闭" },
+    optionLabels: { true: "开", false: "关" },
     searchLabels: { true: "强制低内存", false: "默认检测" },
     valueOrder: ["true", "false"],
   },
@@ -78,15 +76,6 @@ const tabFilterFields = [
     allLabel: "全部",
     optionLabels: { true: "是", false: "否" },
     searchLabels: { true: "强制所有 flow", false: "未强制所有 flow" },
-    valueOrder: ["true", "false"],
-  },
-  {
-    key: "runAnalysis",
-    selectId: "runAnalysisFilter",
-    field: "runAnalysis",
-    allLabel: "全部",
-    optionLabels: { true: "是", false: "否" },
-    searchLabels: { true: "执行 AI 分析", false: "仅采集" },
     valueOrder: ["true", "false"],
   },
   { key: "jobName", selectId: "jobNameFilter", field: "jobNames", allLabel: "全部任务" },
@@ -411,7 +400,12 @@ function filterOptionLabel(definition, value) {
 }
 
 function uniqueTabMetadataValues(tabs, definition) {
-  const values = [...new Set(tabs.flatMap((tab) => (Array.isArray(tab[definition.field]) ? tab[definition.field] : [])))];
+  const valueSet = new Set(tabs.flatMap((tab) => (Array.isArray(tab[definition.field]) ? tab[definition.field] : [])));
+  // 开关类参数固定提供两个选项，不能因为当前历史页签只出现一种值而缺少另一项。
+  if (definition.valueOrder) {
+    for (const value of definition.valueOrder) valueSet.add(value);
+  }
+  const values = [...valueSet];
   if (definition.numeric) {
     return values.sort((left, right) => Number(left) - Number(right));
   }
@@ -1795,6 +1789,7 @@ if (typeof module !== "undefined") {
     filterTabs,
     tabFilterSearchText,
     tabMatchesPreset,
+    uniqueTabMetadataValues,
     renderManifestWarnings,
     sortProfileList,
     tabDisplayName,
