@@ -23,6 +23,7 @@ const activeTabStorageKey = "pprof-folder-browser.activeTabId";
 const tabsSidebarWidthStorageKey = "pprof-folder-browser.tabsSidebarWidth";
 const tabsSidebarLeftExtraStorageKey = "pprof-folder-browser.tabsSidebarLeftExtra";
 const tabFiltersCollapsedStorageKey = "pprof-folder-browser.tabFiltersCollapsed";
+const tabFiltersStorageKey = "pprof-folder-browser.tabFilters";
 const sidebarWidthDefault = 220;
 const sidebarWidthMin = 160;
 const sidebarWidthMax = 420;
@@ -154,6 +155,43 @@ function storeActiveTabId(tabId) {
     }
   } catch {
     // Some browsers disable localStorage in private or restricted contexts.
+  }
+}
+
+function parseStoredTabFilters(raw, allowedKeys = Object.keys(state.tabFilters)) {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const result = {};
+    let hasValue = false;
+    for (const key of allowedKeys) {
+      if (typeof data[key] === "string") {
+        result[key] = data[key];
+        if (data[key]) hasValue = true;
+      }
+    }
+    return hasValue ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadStoredTabFilters() {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return parseStoredTabFilters(localStorage.getItem(tabFiltersStorageKey));
+  } catch {
+    return null;
+  }
+}
+
+function storeTabFilters() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(tabFiltersStorageKey, JSON.stringify(state.tabFilters));
+  } catch {
+    // 浏览器禁用本地存储时仅保留当前页面状态。
   }
 }
 
@@ -516,6 +554,7 @@ function clearTabFilters() {
   for (const key of Object.keys(state.tabFilters)) {
     state.tabFilters[key] = "";
   }
+  storeTabFilters();
   renderTabs();
 }
 
@@ -1526,6 +1565,12 @@ async function removeDir(path) {
 }
 
 function boot() {
+  // 刷新页面时恢复上次筛选值，再由页签元数据校验是否仍然有效。
+  const storedTabFilters = loadStoredTabFilters();
+  if (storedTabFilters) {
+    Object.assign(state.tabFilters, storedTabFilters);
+  }
+
   let tabFiltersCollapsed = applyTabFiltersCollapsed(loadStoredTabFiltersCollapsed());
   toggleTabFiltersBtn?.addEventListener("click", () => {
     tabFiltersCollapsed = applyTabFiltersCollapsed(!tabFiltersCollapsed);
@@ -1659,11 +1704,13 @@ function boot() {
     if (!select) continue;
     select.addEventListener("change", () => {
       state.tabFilters[definition.key] = select.value;
+      storeTabFilters();
       renderTabs();
     });
   }
   taskPresetFilter?.addEventListener("change", () => {
     state.tabFilters.preset = taskPresetFilter.value;
+    storeTabFilters();
     renderTabs();
   });
   clearTabFiltersBtn?.addEventListener("click", clearTabFilters);
@@ -1833,6 +1880,7 @@ if (typeof module !== "undefined") {
     tabFilterSearchText,
     tabMatchesPreset,
     uniqueTabMetadataValues,
+    parseStoredTabFilters,
     parseStoredTabFiltersCollapsed,
     renderManifestWarnings,
     sortProfileList,

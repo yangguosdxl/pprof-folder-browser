@@ -12,6 +12,7 @@ const {
   tabFilterSearchText,
   tabMatchesPreset,
   uniqueTabMetadataValues,
+  parseStoredTabFilters,
   parseStoredTabFiltersCollapsed,
   pathWithTab,
   profileMatchesFilter,
@@ -292,6 +293,22 @@ test("开关类筛选固定提供两个选项且强制低内存使用开关标�
   assert.equal(lowMemory.optionLabels[lowMemoryValues[0]], "开");
   assert.equal(lowMemory.optionLabels[lowMemoryValues[1]], "关");
   assert.deepEqual(uniqueTabMetadataValues(tabs, forceAll), ["true", "false"]);
+});
+
+test("刷新页面时可恢复有效筛选值并忽略非法存储", () => {
+  const restored = parseStoredTabFilters(
+    JSON.stringify({ preset: "OnePlus9 低内存", deviceModel: "OnePlus9", forceLowMemoryMode: "true", ignored: "x" }),
+    ["preset", "deviceModel", "forceLowMemoryMode", "deviceTier"],
+  );
+  assert.deepEqual(restored, {
+    preset: "OnePlus9 低内存",
+    deviceModel: "OnePlus9",
+    forceLowMemoryMode: "true",
+  });
+  assert.equal(parseStoredTabFilters("", ["deviceModel"]), null);
+  assert.equal(parseStoredTabFilters("{bad-json", ["deviceModel"]), null);
+  assert.equal(parseStoredTabFilters("[]", ["deviceModel"]), null);
+  assert.equal(parseStoredTabFilters(JSON.stringify({ deviceModel: "", preset: "" }), ["deviceModel", "preset"]), null);
 });
 
 test("筛选栏收起状态可从本地存储恢复", () => {
