@@ -22,7 +22,21 @@
           <h2>页签</h2>
           <button id="addTabBtn" type="button">新增</button>
         </div>
-        <div class="tab-filters" aria-label="页签筛选">
+        <div class="tab-filters-head">
+          <button
+            id="toggleTabFiltersBtn"
+            class="tab-filters-toggle"
+            type="button"
+            aria-expanded="true"
+            aria-controls="tabFiltersContent"
+          >
+            <span class="tab-filters-toggle-icon" aria-hidden="true">▾</span>
+            <span>筛选</span>
+          </button>
+          <span id="tabFilterSummary" class="tab-filter-summary">共 0 个页签</span>
+          <button id="clearTabFiltersBtn" class="tab-filter-clear" type="button">清除</button>
+        </div>
+        <div id="tabFiltersContent" class="tab-filters" aria-label="页签筛选">
           <label class="tab-filter-field" for="taskPresetFilter">
             <span>预设</span>
             <select id="taskPresetFilter">
@@ -77,10 +91,6 @@
               <option value="">全部任务</option>
             </select>
           </label>
-          <div class="tab-filter-actions">
-            <span id="tabFilterSummary" class="tab-filter-summary">共 0 个页签</span>
-            <button id="clearTabFiltersBtn" class="tab-filter-clear" type="button">清除筛选</button>
-          </div>
         </div>
         <div class="tab-row">
           <div id="tabList" class="tab-list" role="tablist" aria-orientation="vertical"></div>

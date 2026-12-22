@@ -22,6 +22,7 @@ const state = {
 const activeTabStorageKey = "pprof-folder-browser.activeTabId";
 const tabsSidebarWidthStorageKey = "pprof-folder-browser.tabsSidebarWidth";
 const tabsSidebarLeftExtraStorageKey = "pprof-folder-browser.tabsSidebarLeftExtra";
+const tabFiltersCollapsedStorageKey = "pprof-folder-browser.tabFiltersCollapsed";
 const sidebarWidthDefault = 220;
 const sidebarWidthMin = 160;
 const sidebarWidthMax = 420;
@@ -45,6 +46,8 @@ const forceAllFlowsFilter = browserDocument?.querySelector("#forceAllFlowsFilter
 const jobNameFilter = browserDocument?.querySelector("#jobNameFilter");
 const tabFilterSummary = browserDocument?.querySelector("#tabFilterSummary");
 const clearTabFiltersBtn = browserDocument?.querySelector("#clearTabFiltersBtn");
+const toggleTabFiltersBtn = browserDocument?.querySelector("#toggleTabFiltersBtn");
+const tabFiltersContent = browserDocument?.querySelector("#tabFiltersContent");
 
 // 页签筛选字段：与分析服任务参数一一对应，全部条件使用“且”关系。
 const tabFilterFields = [
@@ -152,6 +155,40 @@ function storeActiveTabId(tabId) {
   } catch {
     // Some browsers disable localStorage in private or restricted contexts.
   }
+}
+
+function parseStoredTabFiltersCollapsed(value) {
+  return value === "1" || value === "true";
+}
+
+function loadStoredTabFiltersCollapsed() {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    return parseStoredTabFiltersCollapsed(localStorage.getItem(tabFiltersCollapsedStorageKey));
+  } catch {
+    return false;
+  }
+}
+
+function storeTabFiltersCollapsed(collapsed) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(tabFiltersCollapsedStorageKey, collapsed ? "1" : "0");
+  } catch {
+    // 浏览器禁用本地存储时仅保留当前页面状态。
+  }
+}
+
+function applyTabFiltersCollapsed(collapsed) {
+  const next = Boolean(collapsed);
+  if (tabFiltersContent) {
+    tabFiltersContent.hidden = next;
+  }
+  if (toggleTabFiltersBtn) {
+    toggleTabFiltersBtn.setAttribute("aria-expanded", next ? "false" : "true");
+    toggleTabFiltersBtn.classList.toggle("collapsed", next);
+  }
+  return next;
 }
 
 function clampSidebarWidth(width, containerWidth = 0) {
@@ -1489,6 +1526,12 @@ async function removeDir(path) {
 }
 
 function boot() {
+  let tabFiltersCollapsed = applyTabFiltersCollapsed(loadStoredTabFiltersCollapsed());
+  toggleTabFiltersBtn?.addEventListener("click", () => {
+    tabFiltersCollapsed = applyTabFiltersCollapsed(!tabFiltersCollapsed);
+    storeTabFiltersCollapsed(tabFiltersCollapsed);
+  });
+
   initSidebarResize();
 
   tabList.addEventListener("click", (event) => {
@@ -1790,6 +1833,7 @@ if (typeof module !== "undefined") {
     tabFilterSearchText,
     tabMatchesPreset,
     uniqueTabMetadataValues,
+    parseStoredTabFiltersCollapsed,
     renderManifestWarnings,
     sortProfileList,
     tabDisplayName,

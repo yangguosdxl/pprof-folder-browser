@@ -948,6 +948,7 @@ func Test静态页面包含页签机型和任务筛选栏(t *testing.T) {
 		`id="deviceSerialFilter"`, `id="featureFilter"`, `id="flowFilter"`,
 		`id="forceLowMemoryModeFilter"`, `id="forceAllFlowsFilter"`,
 		`id="jobNameFilter"`, `id="clearTabFiltersBtn"`,
+		`id="toggleTabFiltersBtn"`, `id="tabFiltersContent"`,
 	} {
 		if !strings.Contains(body, id) {
 			t.Fatalf("静态页面缺少筛选控件 %s", id)

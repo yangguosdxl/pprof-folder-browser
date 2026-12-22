@@ -12,6 +12,7 @@ const {
   tabFilterSearchText,
   tabMatchesPreset,
   uniqueTabMetadataValues,
+  parseStoredTabFiltersCollapsed,
   pathWithTab,
   profileMatchesFilter,
   renderManifestWarnings,
@@ -291,6 +292,13 @@ test("开关类筛选固定提供两个选项且强制低内存使用开关标�
   assert.equal(lowMemory.optionLabels[lowMemoryValues[0]], "开");
   assert.equal(lowMemory.optionLabels[lowMemoryValues[1]], "关");
   assert.deepEqual(uniqueTabMetadataValues(tabs, forceAll), ["true", "false"]);
+});
+
+test("筛选栏收起状态可从本地存储恢复", () => {
+  assert.equal(parseStoredTabFiltersCollapsed("1"), true);
+  assert.equal(parseStoredTabFiltersCollapsed("true"), true);
+  assert.equal(parseStoredTabFiltersCollapsed("0"), false);
+  assert.equal(parseStoredTabFiltersCollapsed(null), false);
 });
 
 test("存在清单警告时页签名前显示星号并生成右侧警告", () => {

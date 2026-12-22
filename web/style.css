@@ -182,7 +182,7 @@ p {
 .tabs-panel {
   display: grid;
   gap: 10px;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   max-height: calc(100vh - 48px);
   margin-left: calc(-1 * var(--tabs-sidebar-left-extra));
   position: sticky;
@@ -283,12 +283,38 @@ body.resizing-sidebar {
   outline: 2px solid rgba(23, 105, 170, 0.18);
 }
 
-.tab-filter-actions {
+.tab-filters-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tab-filters-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.tab-filters-toggle-icon {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.tab-filters-toggle[aria-expanded="false"] .tab-filters-toggle-icon {
+  transform: rotate(-90deg);
+}
+
+.tab-filters-head .tab-filter-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tab-filter-summary {
@@ -297,6 +323,7 @@ body.resizing-sidebar {
 }
 
 .tab-filter-clear {
+  flex: 0 0 auto;
   min-height: 28px;
   padding: 0 10px;
   font-size: 12px;
