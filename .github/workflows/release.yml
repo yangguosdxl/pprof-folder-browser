@@ -1,0 +1,132 @@
+# 自动发布工作流：推送版本标签（如 v1.2.4 或 1.2.4）时自动测试、交叉编译多平台产物并发布 GitHub Release
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]+.[0-9]+*"
+
+permissions:
+  contents: write
+
+jobs:
+  # 发布前验证后端与前端测试全部通过
+  verify:
+    name: 发布前测试校验
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Go（按 go.mod 版本）
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: 核对标签与源码版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_name="${GITHUB_REF_NAME}"
+          source_version="$(sed -n 's/^const appVersion = "\(.*\)"[[:space:]]*$/\1/p' version.go | tr -d '\r')"
+          echo "[版本] Git 标签: $tag_name，源码版本: ${source_version:-未知}"
+          if [ -n "$source_version" ] && [ "${tag_name#v}" != "$source_version" ]; then
+            echo "::warning::Git 标签 ($tag_name) 与 version.go 中的 appVersion ($source_version) 不一致"
+          fi
+
+      - name: 静态检查与后端测试
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: 前端单元测试
+        run: node --test tests/app.test.cjs
+
+  # 交叉编译多平台可执行文件并创建或更新 GitHub Release
+  release:
+    name: 构建并发布多平台产物
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Go（按 go.mod 版本）
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 交叉编译并打包各平台产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          app_name="pprof-folder-browser"
+          dist_dir="dist"
+          rm -rf "$dist_dir"
+          mkdir -p "$dist_dir"
+
+          # 目标平台列表：OS/ARCH
+          targets=(
+            "windows/amd64"
+            "linux/amd64"
+            "linux/arm64"
+            "darwin/amd64"
+            "darwin/arm64"
+          )
+
+          for target in "${targets[@]}"; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            stage_dir="$dist_dir/stage_${goos}_${goarch}"
+            mkdir -p "$stage_dir"
+
+            bin_name="$app_name"
+            if [ "$goos" = "windows" ]; then
+              bin_name="${app_name}.exe"
+            fi
+
+            echo "[构建] 正在交叉编译 ${goos}/${goarch} -> ${bin_name}..."
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -ldflags="-s -w" -o "$stage_dir/$bin_name" .
+
+            cp README.md LICENSE "$stage_dir/"
+
+            archive_base="${app_name}_${tag}_${goos}_${goarch}"
+            if [ "$goos" = "windows" ]; then
+              (cd "$stage_dir" && zip -q "../${archive_base}.zip" "$bin_name" README.md LICENSE)
+            else
+              tar -czf "$dist_dir/${archive_base}.tar.gz" -C "$stage_dir" "$bin_name" README.md LICENSE
+            fi
+            rm -rf "$stage_dir"
+          done
+
+          # 生成所有发布压缩包的 SHA256 校验文件
+          (cd "$dist_dir" && sha256sum *.zip *.tar.gz > checksums.txt)
+          echo "[校验] 已生成产物清单："
+          cat "$dist_dir/checksums.txt"
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "[发布] Release $tag 已存在，覆盖上传构建产物..."
+            gh release upload "$tag" dist/* --clobber
+          else
+            echo "[发布] 正在创建 Release $tag 并上传构建产物..."
+            gh release create "$tag" dist/* \
+              --title "$tag" \
+              --generate-notes
+          fi

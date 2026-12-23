@@ -1,28 +1,84 @@
-# This workflow will build a golang project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-go
-
-name: Go
+# 持续集成工作流：在推送、PR 或手动触发时验证后端（Linux / Windows）与前端测试
+name: CI
 
 on:
   push:
-    branches: [ "master" ]
+    branches: ["master"]
   pull_request:
-    branches: [ "master" ]
+    branches: ["master"]
+  workflow_dispatch:
+
+# 同一分支或 PR 有新提交时取消正在运行的旧任务，避免浪费构建资源
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
+  # 后端构建与单元测试：覆盖 Linux 与 Windows（包含 Windows 专属目录选择测试）
+  go-test:
+    name: Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
 
-  build:
+      - name: 安装 Go（按 go.mod 版本）
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 静态检查
+        run: go vet ./...
+
+      - name: 运行后端单元测试
+        run: go test -v ./...
+
+      - name: 构建并校验版本输出
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 解析源码版本号，与编译产物 --version 输出逐一比对
+          source_version="$(sed -n 's/^const appVersion = "\(.*\)"[[:space:]]*$/\1/p' version.go | tr -d '\r')"
+          if [ -z "$source_version" ]; then
+            echo "[错误] 无法从 version.go 解析 appVersion" >&2
+            exit 1
+          fi
+
+          bin="pprof-folder-browser"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            bin="pprof-folder-browser.exe"
+          fi
+
+          echo "[构建] 正在编译 $bin (源码版本: $source_version)..."
+          go build -v -o "./$bin" .
+
+          built_version="$("./$bin" --version | tr -d '\r')"
+          echo "[版本] 编译产物版本: $built_version"
+          if [ "$built_version" != "$source_version" ]; then
+            echo "[错误] 编译产物版本($built_version)与源码版本($source_version)不一致" >&2
+            exit 1
+          fi
+
+  # 前端工具函数单元测试（使用 Node.js 内置 node:test）
+  web-test:
+    name: Web Tests
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+      - name: 检出代码
+        uses: actions/checkout@v7
 
-    - name: Set up Go
-      uses: actions/setup-go@v4
-      with:
-        go-version: '1.20'
+      - name: 安装 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
-    - name: Build
-      run: go build -v ./...
-
-    - name: Test
-      run: go test -v ./...
+      - name: 运行前端单元测试
+        run: node --test tests/app.test.cjs
